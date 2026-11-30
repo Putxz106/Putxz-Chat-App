@@ -37,8 +37,9 @@ export default async function handler(req, res) {
   if (authError || !authData?.user) return json(res, 401, { error: 'Sesi login tidak valid. Login ulang.' });
 
   const { data: ownerProfile, error: ownerError } = await admin
-    .from('profiles').select('is_owner').eq('id', authData.user.id).maybeSingle();
-  if (ownerError || !ownerProfile?.is_owner) return json(res, 403, { error: 'Hanya owner yang boleh membuat akun.' });
+  .from('profiles').select('is_owner').eq('id', authData.user.id).maybeSingle();
+if (ownerError) return json(res, 500, { error: 'DB Error: ' + ownerError.message });
+if (!ownerProfile?.is_owner) return json(res, 403, { error: 'Profil tidak ditemukan / bukan owner untuk ID: ' + authData.user.id });
 
   const email = `${username}@users.putxz.app`;
   const { data, error } = await admin.auth.admin.createUser({

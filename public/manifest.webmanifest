@@ -1,0 +1,10 @@
+{
+  "name": "Putxz Private",
+  "short_name": "Putxz",
+  "description": "Private personal messenger",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8f7fc",
+  "theme_color": "#f8f7fc",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

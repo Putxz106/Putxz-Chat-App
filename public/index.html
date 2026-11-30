@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f8f7fc">
+  <meta name="description" content="Putxz Private — ruang pesan pribadi.">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css?v=4.0.0">
+  <title>Putxz Private</title>
+</head>
+<body data-theme="liquid-glass" data-mode="light">
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <section id="login-screen" class="login-screen">
+    <div class="login-orb orb-one"></div><div class="login-orb orb-two"></div>
+    <form id="login-form" class="login-card">
+      <div class="brand-mark">P<span>✦</span></div>
+      <div class="eyebrow">PRIVATE MESSENGER</div>
+      <h1>Welcome back.</h1>
+      <p class="muted">Ruang obrolan kecil yang hanya bisa dimasuki akun undangan.</p>
+      <label>Username<input id="login-username" autocomplete="username" placeholder="username" required minlength="3" maxlength="24"></label>
+      <label>Password<input id="login-password" type="password" autocomplete="current-password" placeholder="Password" required minlength="10"></label>
+      <button class="btn primary full" id="login-submit" type="submit">Masuk <span>↗</span></button>
+      <p class="login-note"><i></i> Tidak ada pendaftaran publik. Akun dibuat oleh owner.</p>
+    </form>
+    <div class="login-foot">PUTXZ PRIVATE <span>•</span> PERSONAL MESSENGER</div>
+  </section>
+
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-user">
+        <button id="my-avatar-button" class="avatar-button" aria-label="Profil saya"><span id="my-avatar" class="avatar">P</span></button>
+        <div><small id="greeting" class="muted">Welcome back</small><h1 id="top-title">Your Chats</h1></div>
+      </div>
+      <div class="top-actions">
+        <button id="requests-button" class="icon-button" title="Permintaan teman" aria-label="Permintaan teman"><svg viewBox="0 0 24 24"><path d="M5 19a7 7 0 0 1 14 0M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"/></svg><b id="requests-dot" class="notification-dot hidden"></b></button>
+        <button id="new-friend-button" class="btn primary small">＋ Teman</button>
+      </div>
+    </header>
+
+    <main class="app-main">
+      <section id="view-chats" class="view active-view">
+        <div class="search-wrap"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input id="global-search" type="search" placeholder="Cari chat atau username..." autocomplete="off"><button id="clear-search" class="clear-search hidden" aria-label="Hapus pencarian">×</button></div>
+        <div id="search-results" class="search-results hidden"></div>
+        <div class="section-row"><h2>Stories</h2><button id="add-status-button" class="text-action">+ Status</button></div>
+        <div id="stories-strip" class="stories-strip"><div class="story-skeleton"></div><div class="story-skeleton"></div><div class="story-skeleton"></div></div>
+        <div class="section-row chat-section-title"><h2>Messages</h2><span id="friend-count" class="muted tiny"></span></div>
+        <div id="chat-list" class="chat-list"><div class="loading-state">Memuat percakapan…</div></div>
+      </section>
+
+      <section id="view-status" class="view">
+        <div class="view-heading"><div><small class="eyebrow">24 HOURS</small><h2>Status</h2><p class="muted">Cerita akan hilang otomatis setelah 24 jam.</p></div><button id="add-status-button-2" class="btn primary small">＋ Buat</button></div>
+        <div id="status-list" class="status-grid"></div>
+      </section>
+
+      <section id="view-calls" class="view">
+        <div class="view-heading"><div><small class="eyebrow">VOICE & VIDEO</small><h2>Riwayat Call</h2><p class="muted">Panggilan dengan temanmu.</p></div></div>
+        <div id="call-history" class="call-history"></div>
+      </section>
+
+      <section id="view-settings" class="view">
+        <div class="view-heading"><div><small class="eyebrow">YOUR SPACE</small><h2>Pengaturan</h2><p class="muted">Atur profil, privasi, dan tampilan.</p></div></div>
+        <div id="settings-content" class="settings-content"></div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Navigasi utama">
+      <button class="nav-item active" data-view="chats"><span class="nav-icon">☷</span><small>Chat</small></button>
+      <button class="nav-item" data-view="status"><span class="nav-icon">◉</span><small>Status</small></button>
+      <button class="nav-item" data-view="calls"><span class="nav-icon">↗</span><small>Riwayat Call</small></button>
+      <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span><small>Pengaturan</small></button>
+    </nav>
+  </div>
+
+  <section id="chat-screen" class="chat-screen hidden">
+    <header class="chat-topbar">
+      <button id="chat-back" class="icon-button back-button" aria-label="Kembali">‹</button>
+      <span id="chat-avatar" class="avatar">U</span>
+      <button id="chat-profile-button" class="chat-person"><strong id="chat-name">Teman</strong><small id="chat-presence">Offline</small></button>
+      <div class="chat-top-actions"><button id="voice-call-button" class="icon-button" aria-label="Voice call">☎</button><button id="video-call-button" class="icon-button" aria-label="Video call">▣</button><button id="chat-menu-button" class="icon-button" aria-label="Menu chat">•••</button></div>
+    </header>
+    <div id="chat-message-list" class="chat-message-list"><div class="message-date-pill">Hari ini</div></div>
+    <div id="typing-indicator" class="chat-typing hidden">sedang mengetik…</div>
+    <div id="reply-bar" class="reply-bar hidden"><div><b>Membalas pesan</b><span id="reply-text"></span></div><button id="cancel-reply" aria-label="Batal membalas">×</button></div>
+    <form id="composer" class="composer">
+      <button type="button" id="attach-button" class="composer-icon" aria-label="Lampiran">＋</button>
+      <input id="media-input" type="file" accept="image/*,video/*" hidden>
+      <input id="file-input" type="file" accept="application/pdf,.doc,.docx,.txt,.zip,audio/*" hidden>
+      <button type="button" id="sticker-button" class="composer-icon" aria-label="Stiker">☺</button>
+      <textarea id="message-input" rows="1" maxlength="4000" placeholder="Tulis pesan..." autocomplete="off"></textarea>
+      <button type="button" id="record-button" class="composer-icon" aria-label="Voice note">♫</button>
+      <button type="submit" id="send-button" class="send-button" aria-label="Kirim">↑</button>
+    </form>
+  </section>
+
+  <section id="modal-root" class="modal-root hidden"><div class="modal-backdrop" data-close-modal></div><div id="modal-card" class="modal-card" role="dialog" aria-modal="true"></div></section>
+  <section id="call-overlay" class="call-overlay hidden">
+    <div class="call-topline"><span class="live-indicator"></span><span id="call-status-text">Menghubungkan…</span><button id="minimize-call" class="icon-button">⌄</button></div>
+    <div class="call-person"><span id="call-avatar" class="avatar call-avatar">U</span><h2 id="call-name">Teman</h2><p id="call-timer">Memanggil…</p></div>
+    <div class="call-video-stage"><video id="remote-video" autoplay playsinline></video><video id="local-video" autoplay playsinline muted></video><audio id="remote-audio" autoplay></audio></div>
+    <div class="call-controls"><button id="mute-call" class="call-control">♬<small>Mute</small></button><button id="camera-call" class="call-control">▣<small>Kamera</small></button><button id="flip-camera" class="call-control">⟳<small>Balik</small></button><button id="end-call" class="call-control end-call">☎<small>Akhiri</small></button></div>
+  </section>
+  <button id="restore-call" class="restore-call hidden">☎ Kembali ke panggilan</button>
+  <section id="incoming-call" class="incoming-call hidden"><div class="incoming-card"><span class="incoming-rings">☎</span><small class="eyebrow">PANGGILAN MASUK</small><h2 id="incoming-name">Panggilan masuk</h2><p id="incoming-kind">Voice call</p><div class="incoming-actions"><button id="decline-call" class="btn danger">Tolak</button><button id="accept-call" class="btn success">Angkat</button></div></div></section>
+
+  <script>if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));}</script>
+  <script type="module" src="/app.js?v=4.0.0"></script>
+</body>
+</html>

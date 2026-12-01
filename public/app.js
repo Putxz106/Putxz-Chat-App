@@ -50,6 +50,8 @@ let globalMessageChannel = null;
 let currentMessages = [];
 let pendingMessages = [];
 let pendingFlushRunning = false;
+let renderQueueChain = Promise.resolve();
+let lastRenderedSignature = '';
 let replyTarget = null;
 let recorder = null;
 let recordingMicPipeline = null;
@@ -100,6 +102,19 @@ const THEMES = [
   ['neumorphism','Neumorphism','Inset and extruded soft UI']
 ];
 
+function parseStatusReply(body = '') {
+  const str = String(body || '');
+  const withId = str.match(/^\[STATUS_REPLY:([a-zA-Z0-9-]+)\|([^\]]*)\]\n([\s\S]*)$/);
+  if (withId) {
+    return { statusId: withId[1], snippet: withId[2] || 'Status', text: withId[3] };
+  }
+  const legacy = str.match(/^\[STATUS_REPLY:([^\]]+)\]\n([\s\S]*)$/);
+  if (legacy) {
+    return { statusId: '', snippet: legacy[1], text: legacy[2] };
+  }
+  return null;
+}
+
 /* ============================================================================
    THEME, SCROLL & VIEWPORT FIX STYLES
    ============================================================================ */
@@ -131,7 +146,6 @@ function ensureResponsiveThemeStyles() {
       color: var(--text, #f5f5f7);
     }
 
-    /* Browser kartu seragam untuk Daftar Akun, Privasi Status, & Daftar Suara */
     .owner-account-browser {
       display: flex;
       flex-direction: column;
@@ -231,7 +245,6 @@ function ensureResponsiveThemeStyles() {
       cursor: pointer;
     }
 
-    /* Fix scroll untuk semua halaman di #app-shell */
     #app-shell {
       position: fixed !important;
       inset: 0 !important;
@@ -271,7 +284,6 @@ function ensureResponsiveThemeStyles() {
       z-index: 15;
     }
 
-    /* Fix layar chat HP agar tidak kehalang */
     #chat-screen {
       position: fixed !important;
       left: 0 !important;
@@ -302,6 +314,7 @@ function ensureResponsiveThemeStyles() {
       flex: 1 1 auto !important;
       min-height: 0 !important;
       overflow-y: auto !important;
+      overflow-anchor: none !important;
       -webkit-overflow-scrolling: touch;
       overscroll-behavior-y: contain;
       padding-bottom: 14px !important;
@@ -317,10 +330,9 @@ function ensureResponsiveThemeStyles() {
       z-index: 12;
     }
 
-    /* Telegram-style Bottom Sticker Drawer */
     .sticker-drawer {
       flex-shrink: 0;
-      height: min(46vh, 360px);
+      height: min(40vh, 300px);
       display: flex;
       flex-direction: column;
       background: var(--surface, #17161e);
@@ -431,12 +443,12 @@ function ensureResponsiveThemeStyles() {
       font-weight: 600;
     }
 
-    /* Proteksi Anti-Screenshot & Anti-Screen-Share View Once */
     .view-once-shield {
       position: relative;
       width: 100%;
       height: 100%;
       display: flex;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
       user-select: none;
@@ -463,16 +475,30 @@ function ensureResponsiveThemeStyles() {
     .view-once-canvas,
     .view-once-video {
       max-width: 100%;
-      max-height: 76vh;
+      max-height: 70vh;
       border-radius: 14px;
       pointer-events: none;
       user-select: none;
       -webkit-touch-callout: none;
-      transition: filter 0.06s linear, opacity 0.06s linear;
+      transition: filter 0.05s linear, opacity 0.05s linear;
     }
     .view-once-masked {
-      filter: blur(44px) brightness(0) !important;
+      filter: blur(48px) brightness(0) !important;
       opacity: 0 !important;
+    }
+    #lightbox-caption {
+      z-index: 5;
+      color: #ffffff;
+      background: rgba(15, 15, 22, 0.86);
+      border: 1px solid rgba(255,255,255,0.15);
+      padding: 10px 16px;
+      border-radius: 14px;
+      max-width: min(92vw, 520px);
+      text-align: center;
+      margin-top: 10px;
+      font-size: 0.94rem;
+      line-height: 1.4;
+      word-break: break-word;
     }
   `;
   document.head.appendChild(style);
@@ -546,7 +572,7 @@ function getActiveCustomSound(type) {
 }
 
 /* ============================================================================
-   ANTI-NOISE & ANTI-LEAK MIC PIPELINE (CALL + VIDEOCALL + VOICE NOTE)
+   ANTI-NOISE & ANTI-LEAK MIC PIPELINE
    ============================================================================ */
 const RAW_MIC_CONSTRAINTS = {
   echoCancellation: { ideal: true },
@@ -652,7 +678,7 @@ function createCleanMicPipeline(rawStream) {
 }
 
 /* ============================================================================
-   SOUND ENGINE (CHAT & CALL/VIDEOCALL)
+   SOUND ENGINE
    ============================================================================ */
 function playSynthTone(type = 'chat') {
   try {
@@ -938,11 +964,13 @@ async function showSystemCallNotification(caller, call) {
    KEYBOARD VIEWPORT & TOMBOL BACK HP
    ============================================================================ */
 function setupViewportSync() {
+  let prevKb = 0;
   const sync = () => {
     const vv = window.visualViewport;
+    let kb = 0;
     if (vv) {
-      const keyboardHeight = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
-      document.documentElement.style.setProperty('--kb', `${keyboardHeight}px`);
+      kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      document.documentElement.style.setProperty('--kb', `${kb}px`);
       document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
       document.documentElement.style.setProperty('--vvt', `${Math.round(vv.offsetTop)}px`);
     } else {
@@ -950,9 +978,14 @@ function setupViewportSync() {
       document.documentElement.style.setProperty('--vvh', `${window.innerHeight}px`);
       document.documentElement.style.setProperty('--vvt', '0px');
     }
-    if (currentChat && !$('chat-screen').classList.contains('hidden')) {
-      requestAnimationFrame(() => scrollMessagesToBottom(false));
+    // Hanya geser ke bawah jika keyboard baru terbuka saat user memang berada di bawah
+    if (kb > prevKb && currentChat && !$('chat-screen').classList.contains('hidden')) {
+      const list = $('chat-message-list');
+      if (list && (list.scrollHeight - list.scrollTop - list.clientHeight) < 160) {
+        requestAnimationFrame(() => scrollMessagesToBottom(false));
+      }
     }
+    prevKb = kb;
   };
   sync();
   if (window.visualViewport) {
@@ -1062,8 +1095,8 @@ function formatPreview(message) {
   if (message.deleted_at) return 'Pesan dihapus';
   if (message.is_view_once) return message.kind === 'video' ? '① Video sekali lihat' : '① Foto sekali lihat';
   const kindText = { image:'Foto', video:'Video', audio:'Voice note', file:'Berkas', sticker:'Stiker' };
-  const statusPrefixMatch = (message.body || '').match(/^\[STATUS_REPLY:([^\]]+)\]\n([\s\S]*)$/);
-  if (statusPrefixMatch) return `Balasan status: ${statusPrefixMatch[2]}`;
+  const parsedStatus = parseStatusReply(message.body);
+  if (parsedStatus) return `Balasan status: ${parsedStatus.text}`;
   return message.body || message.caption || kindText[message.kind] || 'Pesan';
 }
 
@@ -1297,8 +1330,6 @@ async function renderChatList() {
   const mutedMap = getChatMetaMap('mutedChats');
 
   const archivedFriends = friends.filter(f => archivedMap[f.id]);
-
-  // Kalau di arsip sudah tidak ada chat sama sekali, otomatis keluar dari halaman arsip
   if (archivedFriends.length === 0) {
     showArchivedChats = false;
   }
@@ -1402,7 +1433,6 @@ function openChatRowMenu(friendId) {
   });
   $('row-act-archive').addEventListener('click', () => {
     setChatMetaFlag('archivedChats', friendId, !isArchived);
-    // Jika mengeluarkan dari arsip dan tidak ada chat tersisa di arsip, otomatis keluar dari mode arsip
     if (isArchived) {
       const remainingArchived = friends.filter(f => getChatMetaMap('archivedChats')[f.id]);
       if (remainingArchived.length === 0) {
@@ -1435,7 +1465,7 @@ function openChatRowMenu(friendId) {
 /* ============================================================================
    JUMP KE PESAN / BUKA STATUS YANG DI-REPLY
    ============================================================================ */
-function jumpToMessage(targetMessageId, statusSnippet = '') {
+function jumpToMessage(targetMessageId, statusOwnerId = null, statusId = '', statusSnippet = '') {
   if (targetMessageId) {
     const row = document.querySelector(`.message-row[data-message-id="${targetMessageId}"]`);
     if (row) {
@@ -1449,15 +1479,16 @@ function jumpToMessage(targetMessageId, statusSnippet = '') {
       return;
     }
   }
-  if (statusSnippet && currentChat) {
-    openUserStatuses(currentChat.id).catch(() => {
-      toast('Status sudah berakhir atau tidak tersedia.');
+  const ownerId = statusOwnerId || currentChat?.id;
+  if (ownerId) {
+    openUserStatuses(ownerId, statusId, statusSnippet).catch(() => {
+      toast('Status sudah berakhir atau dihapus.');
     });
   }
 }
 
 /* ============================================================================
-   RUANG CHAT + PISAH TOMBOL GALERI & FILE + OPTIMISTIC SEND (IKON JAM SAAT LAG)
+   RUANG CHAT + PISAH TOMBOL GALERI & FILE + ANTI-JUMP SCROLL
    ============================================================================ */
 function setupSplitAttachButtons() {
   const attachBtn = $('attach-button');
@@ -1537,6 +1568,7 @@ async function openChat(friendId) {
     if (error) throw error;
     currentChat = friend;
     currentConversationId = conversationId;
+    lastRenderedSignature = '';
     replyTarget = null;
     inChatSearchQuery = '';
     closeStickerDrawer();
@@ -1580,6 +1612,7 @@ async function leaveChatScreen() {
   if (typingChannel) await supabase.removeChannel(typingChannel); typingChannel = null;
   currentChat = null;
   currentConversationId = null;
+  lastRenderedSignature = '';
   inChatSearchQuery = '';
   $('in-chat-search-bar').classList.add('hidden');
   await refreshFriends();
@@ -1602,19 +1635,24 @@ async function getSignedMedia(path, bucket = 'chat-media') {
   return data.signedUrl;
 }
 
-async function renderMessages(scrollToBottom = true, preservePosition = false) {
+function renderMessages(scrollToBottom = true, preservePosition = false) {
+  renderQueueChain = renderQueueChain
+    .then(() => renderMessagesImpl(scrollToBottom, preservePosition))
+    .catch((err) => console.debug('renderMessages:', err));
+  return renderQueueChain;
+}
+
+async function renderMessagesImpl(scrollToBottom = true, preservePosition = false) {
   if (!currentConversationId || !currentChat) return;
   const node = $('chat-message-list');
-  const prevScrollTop = node.scrollTop;
-  const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
-  const wasNearBottom = distanceFromBottom < 95;
+  const prevConvId = currentConversationId;
 
   let serverRows = [];
   try {
     const { data, error } = await supabase
       .from('messages')
       .select('id,conversation_id,sender_id,kind,body,caption,media_path,reply_to,is_view_once,viewed_once_at,edited_at,read_at,deleted_at,created_at')
-      .eq('conversation_id', currentConversationId)
+      .eq('conversation_id', prevConvId)
       .order('created_at', { ascending:true })
       .limit(300);
     if (!error && Array.isArray(data)) {
@@ -1622,7 +1660,9 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
     }
   } catch {}
 
-  const pendingForConv = pendingMessages.filter(p => p.conversation_id === currentConversationId);
+  if (currentConversationId !== prevConvId || !currentChat) return;
+
+  const pendingForConv = pendingMessages.filter(p => p.conversation_id === prevConvId);
   const combinedRows = [...serverRows, ...pendingForConv].sort(
     (a, b) => new Date(a.created_at) - new Date(b.created_at)
   );
@@ -1633,25 +1673,38 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
     const q = inChatSearchQuery.toLowerCase();
     filtered = filtered.filter(m => !m.deleted_at && ((m.body || '').toLowerCase().includes(q) || (m.caption || '').toLowerCase().includes(q)));
   }
-  currentMessages = filtered;
 
-  const unreadIds = currentMessages
+  const unreadIds = filtered
     .filter(m => !m._pending && m.sender_id !== me.id && !m.read_at && !m.deleted_at)
     .map(m => m.id);
   if (unreadIds.length) {
     supabase.from('messages').update({ read_at:new Date().toISOString() }).in('id', unreadIds).then(() => {});
   }
 
-  const messageIds = currentMessages.filter(m => !m._pending).map(m => m.id);
+  const messageIds = filtered.filter(m => !m._pending).map(m => m.id);
   let reactions = [];
   if (messageIds.length) {
     const result = await supabase.from('message_reactions').select('id,message_id,user_id,emoji').in('message_id', messageIds);
     reactions = result.data || [];
   }
 
-  const byId = new Map(currentMessages.map(m => [m.id, m]));
+  if (currentConversationId !== prevConvId || !currentChat) return;
+
+  // Cek apakah ada perubahan nyata sebelum mengganti DOM agar tidak memicu lompatan scroll sia-sia
+  const nextSignature = JSON.stringify({
+    q: inChatSearchQuery,
+    msgs: filtered.map(m => [m.id, m._pending ? 1 : 0, m.body, m.caption, m.viewed_once_at, m.edited_at, m.read_at, m.deleted_at]),
+    rx: reactions.map(r => [r.id, r.message_id, r.emoji])
+  });
+
+  if (!scrollToBottom && nextSignature === lastRenderedSignature) {
+    currentMessages = filtered;
+    return;
+  }
+
+  const byId = new Map(filtered.map(m => [m.id, m]));
   const mediaUrls = new Map();
-  for (const msg of currentMessages) {
+  for (const msg of filtered) {
     if (msg._localPreviewUrl) {
       mediaUrls.set(msg.id, msg._localPreviewUrl);
       continue;
@@ -1665,6 +1718,18 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
       mediaUrls.set(msg.id, url);
     }
   }
+
+  if (currentConversationId !== prevConvId || !currentChat) return;
+
+  // Kunci offset scroll persis SEBELUM DOM diganti
+  const prevLastServerId = currentMessages.filter(m => !m._pending).slice(-1)[0]?.id || '';
+  const nextLastServerId = filtered.filter(m => !m._pending).slice(-1)[0]?.id || '';
+  const hasNewIncomingMessage = Boolean(nextLastServerId && nextLastServerId !== prevLastServerId);
+  const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+  const wasAtBottom = distanceFromBottom < 120;
+
+  currentMessages = filtered;
+  lastRenderedSignature = nextSignature;
 
   const reactionMap = new Map();
   reactions.forEach(r => {
@@ -1707,9 +1772,11 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
 
     let body = '';
     if (msg.kind === 'text') {
-      const statusPrefixMatch = msg.body.match(/^\[STATUS_REPLY:([^\]]+)\]\n([\s\S]*)$/);
-      if (statusPrefixMatch) {
-        body = `<div class="message-status-quote" style="cursor:pointer" data-jump-status="${escapeHtml(statusPrefixMatch[1])}"><strong>Balasan Status · Lihat Status</strong><span>${escapeHtml(statusPrefixMatch[1])}</span></div><div class="message-body">${escapeHtml(msg.body.replace(/^\[STATUS_REPLY:[^\]]+\]\n/, ''))}</div>`;
+      const parsedStatus = parseStatusReply(msg.body);
+      if (parsedStatus) {
+        // Pemilik status adalah pengirim status yang dibalas (lawan chat jika saya yang membalas, atau saya jika teman membalas status saya)
+        const targetOwnerId = mine ? currentChat.id : me.id;
+        body = `<div class="message-status-quote" style="cursor:pointer" data-jump-status-owner="${escapeHtml(targetOwnerId)}" data-jump-status-id="${escapeHtml(parsedStatus.statusId)}" data-jump-status-snippet="${escapeHtml(parsedStatus.snippet)}"><strong>Balasan Status · Lihat Status</strong><span>${escapeHtml(parsedStatus.snippet)}</span></div><div class="message-body">${escapeHtml(parsedStatus.text)}</div>`;
       } else {
         body = `<div class="message-body">${escapeHtml(msg.body)}</div>`;
       }
@@ -1725,7 +1792,6 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
     });
     const reactionHtml = grouped.size ? `<div class="reaction-line">${[...grouped].map(([emoji, v]) => `<button class="reaction-chip" data-react-message="${msg.id}" data-react-emoji="${escapeHtml(emoji)}">${escapeHtml(emoji)} ${v.count}</button>`).join('')}</div>` : '';
 
-    // Ikon status pengiriman: jam (SVG_CLOCK) jika masih lag / tertunda, centang (✓ / ✓✓) setelah masuk server
     const statusIcon = mine
       ? (msg._pending ? `<span title="Menunggu jaringan…">${SVG_CLOCK}</span>` : `<span>${msg.read_at ? '✓✓' : '✓'}</span>`)
       : '';
@@ -1747,10 +1813,10 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
     });
   });
 
-  node.querySelectorAll('[data-jump-status]').forEach(el => {
+  node.querySelectorAll('[data-jump-status-owner]').forEach(el => {
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      jumpToMessage(null, el.dataset.jumpStatus);
+      jumpToMessage(null, el.dataset.jumpStatusOwner, el.dataset.jumpStatusId, el.dataset.jumpStatusSnippet);
     });
   });
 
@@ -1780,16 +1846,32 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
     });
   });
 
-  if (scrollToBottom) {
+  const shouldStickBottom = scrollToBottom || (wasAtBottom && hasNewIncomingMessage);
+  if (shouldStickBottom) {
     node.scrollTop = node.scrollHeight;
   } else if (preservePosition) {
-    if (wasNearBottom) node.scrollTop = node.scrollHeight;
-    else node.scrollTop = prevScrollTop;
+    node.scrollTop = Math.max(0, node.scrollHeight - node.clientHeight - distanceFromBottom);
   }
+
+  // Kunci posisi scroll ketika gambar/stiker selesai ter-decode
+  node.querySelectorAll('img, video').forEach(mediaEl => {
+    const syncAfterLoad = () => {
+      if (shouldStickBottom) {
+        node.scrollTop = node.scrollHeight;
+      } else if (preservePosition) {
+        node.scrollTop = Math.max(0, node.scrollHeight - node.clientHeight - distanceFromBottom);
+      }
+    };
+    if (mediaEl.tagName === 'IMG' && !mediaEl.complete) {
+      mediaEl.addEventListener('load', syncAfterLoad, { once: true });
+    } else if (mediaEl.tagName === 'VIDEO') {
+      mediaEl.addEventListener('loadedmetadata', syncAfterLoad, { once: true });
+    }
+  });
 }
 
 /* ============================================================================
-   LIGHTBOX & PROTEKSI VIEW ONCE (ANTI-SS / ANTI-REKAM / ANTI-SCREEN-SHARE)
+   LIGHTBOX & PROTEKSI VIEW ONCE (DENGAN CAPTION YANG DIKIRIM)
    ============================================================================ */
 function isScreenSharingActive() {
   if (!activeCall) return false;
@@ -1840,7 +1922,7 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
       img.crossOrigin = 'anonymous';
       img.onload = () => {
         const maxW = Math.min(window.innerWidth - 32, 900);
-        const maxH = Math.min(window.innerHeight * 0.72, 900);
+        const maxH = Math.min(window.innerHeight * 0.66, 860);
         const ratio = Math.min(maxW / img.width, maxH / img.height, 1);
         voCanvas.width = Math.max(1, Math.round(img.width * ratio));
         voCanvas.height = Math.max(1, Math.round(img.height * ratio));
@@ -1887,7 +1969,6 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
       }
     };
 
-    // Blokir gestur multi-jari (swipe 3 jari / screenshot gestur) seketika pada frame pertama
     shield.addEventListener('touchstart', (e) => {
       if (e.touches.length >= 2) {
         e.preventDefault();
@@ -1915,7 +1996,6 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
       maskViewOnce('Aksi diblokir', 'Layar disembunyikan.');
     });
 
-    // Tutup layar jika viewport menyusut mendadak (misal panel screenshot / assistant muncul)
     const initialVh = window.visualViewport?.height || window.innerHeight;
     const onViewportShift = () => {
       const curVh = window.visualViewport?.height || window.innerHeight;
@@ -1939,9 +2019,11 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
     activeLightboxState = { isViewOnce: false };
   }
 
+  // Tampilkan caption baik untuk media biasa maupun media sekali lihat
   const cap = $('lightbox-caption');
-  if (msg.caption && !isViewOnce) {
-    cap.textContent = msg.caption;
+  const captionText = String(msg.caption || '').trim();
+  if (captionText) {
+    cap.textContent = captionText;
     cap.classList.remove('hidden');
   } else {
     cap.classList.add('hidden');
@@ -1966,10 +2048,8 @@ function closeLightbox() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (activeLightboxState?.isViewOnce) {
-    if (document.hidden) {
-      activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Ketuk layar saat kembali ke aplikasi untuk melihat.');
-    }
+  if (activeLightboxState?.isViewOnce && document.hidden) {
+    activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Ketuk layar saat kembali ke aplikasi untuk melihat.');
   }
 });
 window.addEventListener('blur', () => {
@@ -2014,7 +2094,6 @@ async function flushPendingMessages() {
       };
       const { error } = await supabase.from('messages').insert(payload);
       if (error) {
-        // Jika error jaringan / timeout, biarkan di antrean dengan ikon jam dan coba lagi nanti
         break;
       }
       pendingMessages.shift();
@@ -2032,7 +2111,7 @@ window.addEventListener('online', () => {
   flushPendingMessages().catch(() => {});
 });
 
-async function sendMessage({ body = '', kind = 'text', caption = '', media_path = null, reply_to = null, is_view_once = false }) {
+async function sendMessage({ body = '', kind = 'text', caption = '', media_path = null, reply_to = null, is_view_once = false, keepKeyboard = false }) {
   if (!currentConversationId) throw new Error('Buka chat terlebih dahulu.');
   if (currentChat && blockedIds.has(currentChat.id)) throw new Error('Buka blokir teman ini dulu untuk mengirim pesan.');
 
@@ -2053,19 +2132,19 @@ async function sendMessage({ body = '', kind = 'text', caption = '', media_path 
     deleted_at: null
   };
 
-  // Langsung bersihkan kotak input & tampilkan bubble dengan ikon jam (🕒)
-  $('message-input').value = '';
-  $('message-input').style.height = '40px';
+  if (kind === 'text') {
+    $('message-input').value = '';
+    $('message-input').style.height = '40px';
+  }
   replyTarget = null;
   $('reply-bar').classList.add('hidden');
-  if (kind === 'text') {
+  if (kind === 'text' || keepKeyboard) {
     requestAnimationFrame(() => $('message-input')?.focus({ preventScroll: true }));
   }
 
   pendingMessages.push(optimisticRow);
   await renderMessages(true, false);
 
-  // Kirim ke server di latar belakang; ketika sukses, ikon jam otomatis berubah jadi centang (✓)
   flushPendingMessages().catch(() => {});
 }
 
@@ -2356,13 +2435,14 @@ async function showFriendRequests() {
 }
 
 /* ============================================================================
-   STATUS (SW) + OTOMATIS BUKA CERITA BARU YANG BELUM DILIHAT
+   STATUS (SW) + BUKA SLIDE STATUS YANG DIBALAS SECARA AKURAT
    ============================================================================ */
 async function refreshStoriesStrip() {
+  const cutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await supabase
     .from('status_updates')
     .select('id,user_id,kind,body,media_path,background,created_at,expires_at')
-    .gt('expires_at', new Date().toISOString())
+    .gt('created_at', cutoffIso)
     .order('created_at', { ascending: true })
     .limit(200);
   if (error) { console.warn(error); return; }
@@ -2405,10 +2485,11 @@ async function refreshStoriesStrip() {
 }
 
 async function loadStatuses() {
+  const cutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await supabase
     .from('status_updates')
     .select('id,user_id,kind,body,media_path,background,created_at,expires_at')
-    .gt('expires_at', new Date().toISOString())
+    .gt('created_at', cutoffIso)
     .order('created_at', { ascending: true });
   if (error) { $('status-list').innerHTML = `<p class="modal-help">${escapeHtml(error.message)}</p>`; return; }
 
@@ -2489,19 +2570,35 @@ async function createStatus() {
   });
 }
 
-async function openUserStatuses(userId) {
+async function openUserStatuses(userId, targetStatusId = '', targetSnippet = '') {
+  const cutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await supabase
     .from('status_updates')
     .select('*')
     .eq('user_id', userId)
-    .gt('expires_at', new Date().toISOString())
+    .gt('created_at', cutoffIso)
     .order('created_at', { ascending: true });
-  if (error || !data?.length) return toast(error?.message || 'Belum ada status.', 'error');
+
+  if (error || !data?.length) {
+    return toast(error?.message || 'Status sudah berakhir atau tidak tersedia.', 'error');
+  }
   const person = userId === me.id ? profile : friends.find(f => f.id === userId);
   if (!person) return;
 
   let startIdx = 0;
-  if (userId !== me.id) {
+  if (targetStatusId) {
+    const exactIdx = data.findIndex(item => String(item.id) === String(targetStatusId));
+    if (exactIdx >= 0) startIdx = exactIdx;
+  } else if (targetSnippet) {
+    const cleanSnip = targetSnippet.trim().toLowerCase();
+    for (let i = data.length - 1; i >= 0; i--) {
+      const label = (data[i].body || (data[i].kind === 'video' ? 'Video Status' : 'Foto Status')).trim().toLowerCase();
+      if (label.startsWith(cleanSnip) || cleanSnip.startsWith(label)) {
+        startIdx = i;
+        break;
+      }
+    }
+  } else if (userId !== me.id) {
     const seenSet = getSeenStatusIds();
     const firstUnseen = data.findIndex(item => !seenSet.has(item.id));
     startIdx = firstUnseen >= 0 ? firstUnseen : 0;
@@ -2820,8 +2917,8 @@ function bindWaStatusEvents() {
     sendBtn.disabled = true;
 
     try {
-      const statusSnippet = (targetStatus.body || (targetStatus.kind === 'video' ? 'Video Status' : 'Foto Status')).slice(0, 70);
-      const formattedBody = `[STATUS_REPLY:${statusSnippet}]\n${text}`;
+      const statusSnippet = (targetStatus.body || (targetStatus.kind === 'video' ? 'Video Status' : 'Foto Status')).replace(/[\[\]|\n\r]/g, ' ').slice(0, 70);
+      const formattedBody = `[STATUS_REPLY:${targetStatus.id}|${statusSnippet}]\n${text}`;
       closeWaStatusViewer();
       await openChat(targetPerson.id);
       await sendMessage({ body: formattedBody, kind: 'text' });
@@ -2924,7 +3021,7 @@ async function loadCallHistory() {
 }
 
 /* ============================================================================
-   STIKER ALA TELEGRAM (TERAKHIR DIGUNAKAN + PEMISAHAN PER PAKET @NAMA)
+   STIKER ALA TELEGRAM (KEYBOARD TETAP TERBUKA SAAT KIRIM STIKER)
    ============================================================================ */
 async function loadStickers() {
   const { data: packs } = await supabase.from('sticker_packs').select('id,title,source,owner_id,created_at').order('created_at', { ascending: false });
@@ -2966,6 +3063,7 @@ function openStickerPicker() {
   const drawer = ensureStickerDrawerElement();
   if (!drawer.classList.contains('hidden')) {
     closeStickerDrawer();
+    $('message-input')?.focus({ preventScroll: true });
     return;
   }
 
@@ -3056,11 +3154,16 @@ function openStickerPicker() {
   history.pushState({ screen: 'stickers' }, '');
   scrollMessagesToBottom(false);
 
-  $('drawer-close-sticker').addEventListener('click', closeStickerDrawer);
+  $('drawer-close-sticker').addEventListener('pointerdown', (e) => e.preventDefault());
+  $('drawer-close-sticker').addEventListener('click', () => {
+    closeStickerDrawer();
+    $('message-input')?.focus({ preventScroll: true });
+  });
   $('drawer-make-sticker').addEventListener('click', makeSticker);
   $('drawer-import-tg').addEventListener('click', importTelegramStickers);
 
   drawer.querySelectorAll('[data-sticker-jump]').forEach(tabBtn => {
+    tabBtn.addEventListener('pointerdown', (e) => e.preventDefault());
     tabBtn.addEventListener('click', () => {
       drawer.querySelectorAll('[data-sticker-jump]').forEach(b => b.classList.remove('active'));
       tabBtn.classList.add('active');
@@ -3070,13 +3173,19 @@ function openStickerPicker() {
   });
 
   drawer.querySelectorAll('[data-send-sticker]').forEach(btn => {
+    // Tahan fokus keyboard agar tidak turun saat tap stiker
+    btn.addEventListener('pointerdown', (e) => e.preventDefault());
     btn.addEventListener('click', async () => {
       const item = stickerItems.find(s => s.id === btn.dataset.sendSticker);
       if (!item) return;
       try {
         pushRecentStickerId(item.id);
-        await sendMessage({ kind: 'sticker', media_path: item.storage_path, reply_to: replyTarget?.id || null });
-        closeStickerDrawer();
+        await sendMessage({
+          kind: 'sticker',
+          media_path: item.storage_path,
+          reply_to: replyTarget?.id || null,
+          keepKeyboard: true
+        });
       } catch (e) {
         toast(e.message, 'error');
       }
@@ -3714,7 +3823,8 @@ function messageActionMenu(messageId, x, y) {
   menu.style.left = `${Math.max(12, Math.min(x, window.innerWidth - 215))}px`;
   menu.style.top = `${Math.max(12, Math.min(y, window.innerHeight - 290))}px`;
 
-  const rawText = (msg.body || msg.caption || '').replace(/^\[STATUS_REPLY:([^\]]+)\]\n/, '');
+  const parsedStatus = parseStatusReply(msg.body);
+  const rawText = parsedStatus ? parsedStatus.text : (msg.body || msg.caption || '');
   const canCopy = Boolean(rawText && !msg.deleted_at);
   const isPending = Boolean(msg._pending);
 
@@ -4630,6 +4740,7 @@ function bindEvents() {
     catch (error) { toast(error.message, 'error'); }
   });
 
+  $('sticker-button').addEventListener('pointerdown', e => e.preventDefault());
   $('sticker-button').addEventListener('click', openStickerPicker);
   $('record-button').addEventListener('click', toggleRecording);
 

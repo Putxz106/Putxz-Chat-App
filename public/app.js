@@ -104,7 +104,6 @@ const THEMES = [
 
 function parseStatusReply(body = '') {
   const str = String(body || '');
-  // Format terbaru: [STATUS_REPLY:<statusId>|<statusIndex>|<snippet>]\n<pesan>
   const withIdAndIdx = str.match(/^\[STATUS_REPLY:([^|\]]*)\|(\d+)\|([^\]]*)\]\n([\s\S]*)$/);
   if (withIdAndIdx) {
     return {
@@ -114,12 +113,10 @@ function parseStatusReply(body = '') {
       text: withIdAndIdx[4]
     };
   }
-  // Format sebelumnya: [STATUS_REPLY:<statusId>|<snippet>]\n<pesan>
   const withId = str.match(/^\[STATUS_REPLY:([^|\]]+)\|([^\]]*)\]\n([\s\S]*)$/);
   if (withId) {
     return { statusId: withId[1].trim(), statusIndex: -1, snippet: withId[2] || 'Status', text: withId[3] };
   }
-  // Format lama: [STATUS_REPLY:<snippet>]\n<pesan>
   const legacy = str.match(/^\[STATUS_REPLY:([^\]]+)\]\n([\s\S]*)$/);
   if (legacy) {
     return { statusId: '', statusIndex: -1, snippet: legacy[1], text: legacy[2] };
@@ -128,7 +125,7 @@ function parseStatusReply(body = '') {
 }
 
 /* ============================================================================
-   THEME, MOBILE FIT (ANTI-OVERFLOW) & VIEWPORT FIX STYLES
+   MOBILE FIT, BOTTOM-NAV FIX & LIGHTBOX VIEWPORT FIX
    ============================================================================ */
 function ensureResponsiveThemeStyles() {
   if (document.getElementById('putxz-theme-viewport-fix')) return;
@@ -290,6 +287,8 @@ function ensureResponsiveThemeStyles() {
     #app-shell .topbar {
       width: 100% !important;
       max-width: 100% !important;
+      padding-left: 14px !important;
+      padding-right: 14px !important;
       padding-top: max(10px, env(safe-area-inset-top, 10px));
       flex-shrink: 0 !important;
     }
@@ -317,15 +316,50 @@ function ensureResponsiveThemeStyles() {
       padding-right: 14px !important;
       padding-bottom: 34px !important;
     }
+
+    /* FIX BOTTOM NAVIGATION BAR AGAR PAS 100% LEBAR HP & TIDAK MEPET PINGGIR */
     #app-shell .bottom-nav {
+      position: relative !important;
+      left: 0 !important;
+      right: 0 !important;
+      bottom: 0 !important;
+      transform: none !important;
+      margin: 0 !important;
       width: 100% !important;
-      max-width: 100% !important;
-      padding-bottom: max(8px, env(safe-area-inset-bottom, 8px));
+      max-width: 100vw !important;
+      display: grid !important;
+      grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+      align-items: center !important;
+      gap: 4px !important;
+      padding: 8px 10px max(10px, env(safe-area-inset-bottom, 10px)) !important;
+      border-radius: 0 !important;
       flex-shrink: 0 !important;
       z-index: 15;
     }
+    #app-shell .bottom-nav .nav-item {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      margin: 0 !important;
+      padding: 8px 4px !important;
+      display: flex !important;
+      flex-direction: column !important;
+      align-items: center !important;
+      justify-content: center !important;
+      gap: 3px !important;
+      overflow: hidden !important;
+    }
+    #app-shell .bottom-nav .nav-item span,
+    #app-shell .bottom-nav .nav-item small {
+      display: block !important;
+      width: 100% !important;
+      text-align: center !important;
+      white-space: nowrap !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+      font-size: 0.72rem !important;
+    }
 
-    /* Fix layar pengaturan & kartu tema agar pas lebar layar HP */
     #settings-content {
       width: 100% !important;
       max-width: 100% !important;
@@ -541,6 +575,49 @@ function ensureResponsiveThemeStyles() {
       font-weight: 600;
     }
 
+    /* FIX LIGHTBOX & CAPTION AGAR PAS LAYAR HP + HOLD-TO-VIEW SEKALI LIHAT */
+    #media-lightbox {
+      position: fixed !important;
+      inset: 0 !important;
+      top: var(--vvt, 0px) !important;
+      height: var(--vvh, 100dvh) !important;
+      max-height: var(--vvh, 100dvh) !important;
+      width: 100% !important;
+      max-width: 100vw !important;
+      display: flex !important;
+      flex-direction: column !important;
+      justify-content: space-between !important;
+      overflow: hidden !important;
+      padding: max(10px, env(safe-area-inset-top, 10px)) 12px max(12px, env(safe-area-inset-bottom, 12px)) !important;
+      background: #000000 !important;
+      z-index: 9999 !important;
+    }
+    #media-lightbox.hidden {
+      display: none !important;
+    }
+    #media-lightbox .lightbox-head,
+    #media-lightbox > div:first-child {
+      width: 100% !important;
+      max-width: 100% !important;
+      flex-shrink: 0 !important;
+    }
+    #lightbox-stage {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      overflow: hidden !important;
+      padding: 6px 0 !important;
+    }
+    #lightbox-stage img,
+    #lightbox-stage video {
+      max-width: 100% !important;
+      max-height: 100% !important;
+      object-fit: contain !important;
+    }
     .view-once-shield {
       position: relative;
       width: 100%;
@@ -552,6 +629,7 @@ function ensureResponsiveThemeStyles() {
       user-select: none;
       -webkit-user-select: none;
       -webkit-touch-callout: none;
+      touch-action: none;
     }
     .view-once-curtain {
       position: absolute;
@@ -562,10 +640,11 @@ function ensureResponsiveThemeStyles() {
       justify-content: center;
       gap: 10px;
       text-align: center;
-      padding: 24px;
+      padding: 20px;
       background: #000000;
       color: #fff;
       z-index: 6;
+      border-radius: 16px;
     }
     .view-once-curtain.hidden {
       display: none !important;
@@ -573,30 +652,38 @@ function ensureResponsiveThemeStyles() {
     .view-once-canvas,
     .view-once-video {
       max-width: 100%;
-      max-height: 70vh;
+      max-height: 100%;
+      object-fit: contain;
       border-radius: 14px;
       pointer-events: none;
       user-select: none;
       -webkit-touch-callout: none;
-      transition: filter 0.05s linear, opacity 0.05s linear;
     }
     .view-once-masked {
-      filter: blur(48px) brightness(0) !important;
+      visibility: hidden !important;
       opacity: 0 !important;
     }
     #lightbox-caption {
-      z-index: 5;
+      flex-shrink: 0 !important;
+      z-index: 7;
       color: #ffffff;
-      background: rgba(15, 15, 22, 0.86);
-      border: 1px solid rgba(255,255,255,0.15);
-      padding: 10px 16px;
+      background: rgba(24, 24, 34, 0.92);
+      border: 1px solid rgba(255,255,255,0.16);
+      padding: 10px 14px;
       border-radius: 14px;
-      max-width: min(92vw, 520px);
+      width: 100% !important;
+      max-width: 100% !important;
+      max-height: 22vh;
+      overflow-y: auto;
       text-align: center;
-      margin-top: 10px;
-      font-size: 0.94rem;
-      line-height: 1.4;
+      margin: 6px 0 0 !important;
+      font-size: 0.92rem;
+      line-height: 1.38;
       word-break: break-word;
+      overflow-wrap: break-word;
+    }
+    #lightbox-caption.hidden {
+      display: none !important;
     }
   `;
   document.head.appendChild(style);
@@ -1892,7 +1979,7 @@ async function renderMessagesImpl(scrollToBottom = true, preservePosition = fals
       } else if (mine) {
         mediaHtml = `<div class="view-once-pill opened"><span class="view-once-icon">①</span><span>${msg.kind === 'video' ? 'Video sekali lihat terkirim' : 'Foto sekali lihat terkirim'}</span></div>`;
       } else {
-        mediaHtml = `<div class="view-once-pill" data-open-view-once="${msg.id}"><span class="view-once-icon">①</span><span>${msg.kind === 'video' ? 'Video sekali lihat · Ketuk untuk buka' : 'Foto sekali lihat · Ketuk untuk buka'}</span></div>`;
+        mediaHtml = `<div class="view-once-pill" data-open-view-once="${msg.id}"><span class="view-once-icon">①</span><span>${msg.kind === 'video' ? 'Video sekali lihat · Tahan untuk lihat' : 'Foto sekali lihat · Tahan untuk lihat'}</span></div>`;
       }
     } else if (url && msg.kind === 'image') {
       mediaHtml = `<div class="message-media-wrap" data-open-media="${msg.id}"><img class="message-media" src="${escapeHtml(url)}" alt="Foto" loading="lazy"></div>`;
@@ -2012,7 +2099,7 @@ async function renderMessagesImpl(scrollToBottom = true, preservePosition = fals
 }
 
 /* ============================================================================
-   LIGHTBOX & PROTEKSI VIEW ONCE
+   LIGHTBOX & PROTEKSI SEKALI LIHAT (HOLD-TO-VIEW ANTI-SCREENSHOT)
    ============================================================================ */
 function isScreenSharingActive() {
   if (!activeCall) return false;
@@ -2024,7 +2111,7 @@ function isScreenSharingActive() {
 function openMediaLightbox(msg, url, isViewOnce = false) {
   const rawName = msg.media_path ? msg.media_path.split('/').pop().replace(/^[0-9a-f-]{36}-/, '') : `putxz-${Date.now()}`;
   $('lightbox-title').textContent = isViewOnce ? '① Sekali Lihat' : (msg.kind === 'video' ? 'Video' : 'Foto');
-  $('lightbox-subtitle').textContent = isViewOnce ? 'Dilindungi dari tangkapan layar & berbagi layar' : dateTimeLabel(msg.created_at);
+  $('lightbox-subtitle').textContent = isViewOnce ? 'Tahan 1 jari di layar untuk melihat · Lepas = gelap' : dateTimeLabel(msg.created_at);
 
   const dlBtn = $('lightbox-download');
   if (isViewOnce) {
@@ -2038,17 +2125,17 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
 
   const stage = $('lightbox-stage');
   if (isViewOnce) {
-    const blockedByShare = isScreenSharingActive();
+    // Hitam total secara default; hanya muncul selama 1 jari ditahan di layar
     stage.innerHTML = `
       <div class="view-once-shield" id="view-once-shield">
-        <div class="view-once-curtain ${blockedByShare ? '' : 'hidden'}" id="view-once-curtain">
-          <div style="font-size:1.8rem">🔒</div>
-          <strong id="vo-curtain-title">${blockedByShare ? 'Layar ditutup saat berbagi layar / VC' : 'Layar disembunyikan sementara'}</strong>
-          <small id="vo-curtain-desc">${blockedByShare ? 'Hentikan berbagi layar untuk melihat foto/video sekali lihat.' : 'Ketuk layar untuk menampilkan kembali.'}</small>
+        <div class="view-once-curtain" id="view-once-curtain">
+          <div style="font-size:2.1rem">👆</div>
+          <strong id="vo-curtain-title">Tahan layar dengan 1 jari untuk melihat</strong>
+          <small id="vo-curtain-desc">Begitu jari dilepas atau mencoba screenshot, layar langsung hitam seketika.</small>
         </div>
         ${msg.kind === 'video'
-          ? `<video id="vo-video" class="view-once-video ${blockedByShare ? 'view-once-masked' : ''}" src="${escapeHtml(url)}" playsinline autoplay loop controlsList="nodownload nofullscreen"></video>`
-          : `<canvas id="vo-canvas" class="view-once-canvas ${blockedByShare ? 'view-once-masked' : ''}"></canvas>`
+          ? `<video id="vo-video" class="view-once-video view-once-masked" src="${escapeHtml(url)}" playsinline loop controlsList="nodownload nofullscreen"></video>`
+          : `<canvas id="vo-canvas" class="view-once-canvas view-once-masked"></canvas>`
         }
       </div>
     `;
@@ -2057,13 +2144,14 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
     const curtain = $('view-once-curtain');
     const voCanvas = $('vo-canvas');
     const voVideo = $('vo-video');
+    let holdingFinger = false;
 
     if (voCanvas) {
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.onload = () => {
-        const maxW = Math.min(window.innerWidth - 32, 900);
-        const maxH = Math.min(window.innerHeight * 0.66, 860);
+        const maxW = Math.min(window.innerWidth - 28, 900);
+        const maxH = Math.min(window.innerHeight * 0.62, 820);
         const ratio = Math.min(maxW / img.width, maxH / img.height, 1);
         voCanvas.width = Math.max(1, Math.round(img.width * ratio));
         voCanvas.height = Math.max(1, Math.round(img.height * ratio));
@@ -2071,13 +2159,13 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
         ctx.drawImage(img, 0, 0, voCanvas.width, voCanvas.height);
 
         ctx.save();
-        ctx.globalAlpha = 0.14;
+        ctx.globalAlpha = 0.16;
         ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 14px sans-serif';
         ctx.rotate(-0.32);
         const wm = `@${profile?.username || 'putxz'} · SEKALI LIHAT`;
-        for (let y = -voCanvas.height; y < voCanvas.height * 2; y += 95) {
-          for (let x = -voCanvas.width; x < voCanvas.width * 2; x += 240) {
+        for (let y = -voCanvas.height; y < voCanvas.height * 2; y += 90) {
+          for (let x = -voCanvas.width; x < voCanvas.width * 2; x += 230) {
             ctx.fillText(wm, x, y);
           }
         }
@@ -2086,7 +2174,8 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
       img.src = url;
     }
 
-    const maskViewOnce = (reasonTitle, reasonDesc) => {
+    const maskViewOnce = (reasonTitle = 'Tahan layar dengan 1 jari untuk melihat', reasonDesc = 'Begitu jari dilepas atau mencoba screenshot, layar langsung hitam seketika.') => {
+      holdingFinger = false;
       if ($('vo-curtain-title')) $('vo-curtain-title').textContent = reasonTitle;
       if ($('vo-curtain-desc')) $('vo-curtain-desc').textContent = reasonDesc;
       curtain.classList.remove('hidden');
@@ -2097,11 +2186,12 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
       }
     };
 
-    const unmaskIfSafe = () => {
+    const unmaskWhileHolding = () => {
       if (isScreenSharingActive()) {
-        maskViewOnce('Layar ditutup saat berbagi layar', 'Tidak dapat menampilkan media sekali lihat saat berbagi layar aktif.');
+        maskViewOnce('Layar ditutup saat berbagi layar', 'Hentikan berbagi layar untuk melihat media sekali lihat.');
         return;
       }
+      holdingFinger = true;
       curtain.classList.add('hidden');
       if (voCanvas) voCanvas.classList.remove('view-once-masked');
       if (voVideo) {
@@ -2110,27 +2200,38 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
       }
     };
 
+    // Wajib tahan 1 jari untuk membuka; lepas jari / lebih dari 1 jari langsung gelap
     shield.addEventListener('touchstart', (e) => {
-      if (e.touches.length >= 2) {
-        e.preventDefault();
-        maskViewOnce('Terdeteksi gestur screenshot', 'Layar ditutup otomatis.');
+      e.preventDefault();
+      if (e.touches.length !== 1) {
+        maskViewOnce('Terdeteksi sentuhan ganda / gestur screenshot', 'Layar ditutup otomatis.');
         return;
       }
-      unmaskIfSafe();
+      unmaskWhileHolding();
     }, { passive: false });
 
     shield.addEventListener('touchmove', (e) => {
-      if (e.touches.length >= 2) {
-        e.preventDefault();
-        maskViewOnce('Terdeteksi gestur screenshot', 'Layar ditutup otomatis.');
+      e.preventDefault();
+      if (e.touches.length !== 1) {
+        maskViewOnce('Terdeteksi gestur 3 jari / multi-sentuh', 'Layar ditutup otomatis.');
       }
     }, { passive: false });
 
-    shield.addEventListener('pointerdown', (e) => {
-      if (!e.isPrimary) {
-        maskViewOnce('Terdeteksi sentuhan ganda', 'Layar ditutup otomatis.');
-      }
+    shield.addEventListener('touchend', (e) => {
+      e.preventDefault();
+      maskViewOnce();
+    }, { passive: false });
+
+    shield.addEventListener('touchcancel', () => {
+      maskViewOnce('Sentuhan terputus oleh sistem', 'Layar ditutup otomatis.');
     });
+
+    // Dukungan mouse hold (untuk desktop)
+    shield.addEventListener('mousedown', (e) => {
+      if (e.button === 0) unmaskWhileHolding();
+    });
+    shield.addEventListener('mouseup', () => maskViewOnce());
+    shield.addEventListener('mouseleave', () => { if (holdingFinger) maskViewOnce(); });
 
     shield.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -2140,7 +2241,7 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
     const initialVh = window.visualViewport?.height || window.innerHeight;
     const onViewportShift = () => {
       const curVh = window.visualViewport?.height || window.innerHeight;
-      if (Math.abs(curVh - initialVh) > 40) {
+      if (Math.abs(curVh - initialVh) > 30) {
         maskViewOnce('Layar disembunyikan', 'Perubahan tampilan sistem terdeteksi.');
       }
     };
@@ -2149,7 +2250,7 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
     activeLightboxState = {
       isViewOnce,
       maskViewOnce,
-      unmaskIfSafe,
+      unmaskIfSafe: () => maskViewOnce(),
       cleanup: () => window.visualViewport?.removeEventListener('resize', onViewportShift)
     };
   } else if (msg.kind === 'video') {
@@ -2189,17 +2290,17 @@ function closeLightbox() {
 
 document.addEventListener('visibilitychange', () => {
   if (activeLightboxState?.isViewOnce && document.hidden) {
-    activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Ketuk layar saat kembali ke aplikasi untuk melihat.');
+    activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Tahan layar dengan 1 jari untuk melihat kembali.');
   }
 });
 window.addEventListener('blur', () => {
   if (activeLightboxState?.isViewOnce) {
-    activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Terdeteksi tangkapan layar / pindah layar / overlay perekam.');
+    activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Terdeteksi tangkapan layar / pindah layar.');
   }
 });
 window.addEventListener('keydown', (e) => {
   if (activeLightboxState?.isViewOnce && (e.key === 'PrintScreen' || e.key === 'VolumeDown' || e.key === 'VolumeUp')) {
-    activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Tombol tangkapan layar terdeteksi.');
+    activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Tombol screenshot terdeteksi.');
   }
 });
 
@@ -2330,7 +2431,7 @@ function showMediaCaptionDialog(file) {
     <div class="modal-form">
       ${preview}
       <label class="view-once-toggle">
-        <span>① Sekali Lihat (anti-SS, anti-rekam & tertutup saat berbagi layar)</span>
+        <span>① Sekali Lihat (tahan jari untuk lihat · anti-SS)</span>
         <input id="media-view-once" class="switch" type="checkbox">
       </label>
       <label>Caption<textarea id="media-caption" class="field-textarea" maxlength="1000" placeholder="Tambahkan caption..."></textarea></label>
@@ -2575,7 +2676,7 @@ async function showFriendRequests() {
 }
 
 /* ============================================================================
-   STATUS (SW) — BUKA SLIDE STATUS KE-2 / KE-N SECARA TEPAT
+   STATUS (SW)
    ============================================================================ */
 async function refreshStoriesStrip() {
   const cutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
@@ -4255,9 +4356,6 @@ async function stopScreenShare(restoreCamera = true) {
   }
 
   updateCallControlStates();
-  if (activeLightboxState?.isViewOnce) {
-    activeLightboxState.unmaskIfSafe?.();
-  }
 }
 
 async function toggleScreenShare() {
@@ -4756,9 +4854,6 @@ async function closeActiveCall(remote = false) {
   $('local-video').srcObject = null;
   $('remote-audio').srcObject = null;
   $('floating-video').srcObject = null;
-  if (activeLightboxState?.isViewOnce) {
-    activeLightboxState.unmaskIfSafe?.();
-  }
 }
 
 window.addEventListener('beforeunload', () => {
@@ -5030,32 +5125,35 @@ function bindEvents() {
     if (!confirm(`Hapus ${selectedCallIds.size} riwayat panggilan terpilih?`)) return;
     const ids = [...selectedCallIds];
     const { error } = await supabase.from('calls').delete().in('id', ids);
-    if (error) return toast(error.message, 'error');
-    toast(`${ids.length} riwayat panggilan dihapus.`, 'success');
-    exitCallSelectMode();
-    await loadCallHistory();
-  });
-  $('call-cancel-select').addEventListener('click', exitCallSelectMode);
-
-  bindReplySwipe();
-  document.addEventListener('click', e => { if (e.target.matches('[data-close-modal]')) closeModal(); });
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
-      if (!$('media-lightbox').classList.contains('hidden')) closeLightbox();
-      else if (!$('status-viewer-overlay').classList.contains('hidden')) closeWaStatusViewer();
-      else if ($('sticker-drawer') && !$('sticker-drawer').classList.contains('hidden')) closeStickerDrawer();
-      else closeModal();
+    if (error) {
+      toast('Gagal menghapus riwayat di server.', 'error');
+      return;
     }
+    callRowsCache = callRowsCache.filter(c => !selectedCallIds.has(c.id));
+    exitCallSelectMode();
+    toast('Riwayat panggilan dihapus.', 'success');
+  });
+
+  document.addEventListener('click', e => {
+    if (e.target.closest('[data-close-modal]') || e.target.id === 'modal-root') closeModal();
   });
 }
 
 async function boot() {
   bindEvents();
+  setTheme(localStorage.getItem('putxz-theme') || 'liquid-glass', localStorage.getItem('putxz-mode') || 'light');
   try {
     await loadConfig();
-    const { data:{ session: existing } } = await supabase.auth.getSession();
-    if (existing) { session = existing; me = existing.user; await loadMyProfile(); await startApplication(); }
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+    const { data:{ session: current } } = await supabase.auth.getSession();
+    if (current?.user) { session = current; me = current.user; await loadMyProfile(); await startApplication(); }
     else showScreen('login');
-  } catch (error) { showScreen('login'); toast(error.message, 'error'); }
+  } catch (error) {
+    showScreen('login');
+    toast(error.message || 'Gagal memuat konfigurasi aplikasi.', 'error');
+  }
 }
+
 boot();

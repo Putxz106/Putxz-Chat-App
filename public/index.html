@@ -2,12 +2,12 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#f8f7fc">
   <meta name="description" content="Putxz Private — ruang pesan pribadi.">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=4.1.0">
+  <link rel="stylesheet" href="/styles.css?v=5.1.0">
   <title>Putxz Private</title>
 </head>
 <body data-theme="liquid-glass" data-mode="light">
@@ -87,16 +87,83 @@
     </header>
     <div id="chat-message-list" class="chat-message-list"><div class="message-date-pill">Hari ini</div></div>
     <div id="typing-indicator" class="chat-typing hidden">sedang mengetik…</div>
+    <div id="recording-bar" class="recording-pill hidden">
+      <span class="record-dot"></span>
+      <span id="recording-timer">Merekam VN 00:00</span>
+      <button type="button" id="cancel-recording" class="recording-cancel">Batal</button>
+    </div>
     <div id="reply-bar" class="reply-bar hidden"><div><b>Membalas pesan</b><span id="reply-text"></span></div><button id="cancel-reply" aria-label="Batal membalas">×</button></div>
     <form id="composer" class="composer">
       <button type="button" id="attach-button" class="composer-icon" aria-label="Lampiran">＋</button>
-      <input id="media-input" type="file" accept="image/*,video/*,.mp4,.mov,.mkv,.webm,.3gp" hidden>
-      <input id="file-input" type="file" accept="application/pdf,.doc,.docx,.txt,.zip,audio/*,.mp3,.m4a,.ogg,.wav,.webm" hidden>
+      <input id="media-input" type="file" accept="image/*,video/*,.mp4,.mov,.mkv,.webm,.3gp,.m4v" hidden>
+      <input id="file-input" type="file" accept="application/pdf,.doc,.docx,.txt,.zip,audio/*,.mp3,.m4a,.ogg,.wav,.webm,.aac" hidden>
       <button type="button" id="sticker-button" class="composer-icon" aria-label="Stiker">☺</button>
       <textarea id="message-input" rows="1" maxlength="4000" placeholder="Tulis pesan..." autocomplete="off"></textarea>
       <button type="button" id="record-button" class="composer-icon" aria-label="Voice note">♫</button>
       <button type="submit" id="send-button" class="send-button" aria-label="Kirim">↑</button>
     </form>
+  </section>
+
+  <!-- WhatsApp-style Fullscreen Status Viewer -->
+  <section id="status-viewer-overlay" class="wa-status-overlay hidden" aria-modal="true" role="dialog">
+    <div class="wa-status-top">
+      <div id="wa-status-bars" class="wa-status-bars"></div>
+      <div class="wa-status-header">
+        <button type="button" id="wa-status-close" class="wa-status-icon-btn" aria-label="Tutup">‹</button>
+        <span id="wa-status-avatar" class="avatar">U</span>
+        <div class="wa-status-user-meta">
+          <strong id="wa-status-name">Nama</strong>
+          <small id="wa-status-time">Baru saja</small>
+        </div>
+        <button type="button" id="wa-status-delete" class="wa-status-icon-btn hidden" title="Hapus status" aria-label="Hapus status">⌫</button>
+      </div>
+    </div>
+
+    <div id="wa-status-stage" class="wa-status-stage">
+      <div id="wa-status-media-box" class="wa-status-media-box"></div>
+      <div id="wa-status-caption" class="wa-status-caption hidden"></div>
+      <div class="wa-status-tap-zones">
+        <div id="wa-status-prev" class="wa-tap-left" aria-label="Sebelumnya"></div>
+        <div id="wa-status-next" class="wa-tap-right" aria-label="Berikutnya"></div>
+      </div>
+    </div>
+
+    <!-- Bottom bar untuk status sendiri (ikon mata + swipe up viewers) -->
+    <div id="wa-status-own-footer" class="wa-status-footer hidden">
+      <button type="button" id="wa-status-viewers-btn" class="wa-viewers-trigger">
+        <span class="wa-swipe-chevron">⌃</span>
+        <span class="wa-eye-row">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          <strong id="wa-status-view-count">0</strong>
+        </span>
+        <small>Usap ke atas untuk melihat penonton</small>
+      </button>
+    </div>
+
+    <!-- Bottom bar untuk status teman (swipe up / ketik balas status) -->
+    <div id="wa-status-reply-footer" class="wa-status-footer hidden">
+      <div id="wa-status-reply-hint" class="wa-reply-hint">
+        <span class="wa-swipe-chevron">⌃</span>
+        <small>Balas status</small>
+      </div>
+      <form id="wa-status-reply-form" class="wa-status-reply-form">
+        <input id="wa-status-reply-input" type="text" maxlength="1000" placeholder="Balas status..." autocomplete="off">
+        <button type="submit" id="wa-status-reply-send" aria-label="Kirim balasan">↑</button>
+      </form>
+    </div>
+
+    <!-- Drawer daftar penonton status (usap dari bawah ke atas) -->
+    <div id="wa-viewers-sheet" class="wa-viewers-sheet hidden">
+      <div id="wa-viewers-backdrop" class="wa-viewers-backdrop"></div>
+      <div class="wa-viewers-panel">
+        <div class="wa-sheet-handle"></div>
+        <div class="wa-viewers-head">
+          <strong id="wa-viewers-title">Dilihat oleh 0</strong>
+          <button type="button" id="wa-viewers-close" class="modal-close" aria-label="Tutup daftar penonton">×</button>
+        </div>
+        <div id="wa-viewers-list" class="wa-viewers-list"></div>
+      </div>
+    </div>
   </section>
 
   <section id="modal-root" class="modal-root hidden">
@@ -128,7 +195,7 @@
     </div>
   </section>
 
-  <!-- Layar ngambang (Floating PiP in-app) saat keluar dari layar call -->
+  <!-- Layar ngambang (Floating window in-app) saat keluar dari layar VC/Call -->
   <div id="floating-call" class="floating-call hidden" role="region" aria-label="Panggilan mengambang">
     <div id="floating-call-drag" class="floating-call-preview">
       <video id="floating-video" autoplay playsinline muted></video>
@@ -157,8 +224,20 @@
     </div>
   </section>
 
-  <script>if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));}</script>
-  <script type="module" src="/app.js?v=4.1.0"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.getRegistrations().then(regs => {
+        for (const reg of regs) {
+          if (reg.active && !reg.active.scriptURL.includes("v=5.1.0")) {
+            reg.unregister();
+          }
+        }
+      });
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js?v=5.1.0").catch(() => {});
+      });
+    }
+  </script>
+  <script type="module" src="/app.js?v=5.1.0"></script>
 </body>
-        </html>
-      
+</html>

@@ -29,6 +29,7 @@ const SVG_PHONE = `<svg class="ui-svg" viewBox="0 0 24 24"><path d="M22 16.92v3a
 const SVG_VIDEO = `<svg class="ui-svg" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>`;
 const SVG_GALLERY = `<svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
 const SVG_CLIP = `<svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`;
+const SVG_SCREEN = `<svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>`;
 
 let supabase;
 let publicSupabaseConfig = { url: '', key: '' };
@@ -127,6 +128,7 @@ function ensureResponsiveThemeStyles() {
       color: var(--text, #f5f5f7);
     }
 
+    /* Browser kartu seragam untuk Daftar Akun, Privasi Status, & Daftar Suara */
     .owner-account-browser {
       display: flex;
       flex-direction: column;
@@ -199,8 +201,20 @@ function ensureResponsiveThemeStyles() {
       color: #fff;
       border-color: var(--accent, #7c4dff);
     }
+    .sound-icon-chip {
+      width: 36px;
+      height: 36px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--surface-2, rgba(128,128,128,0.18));
+      border: 1px solid var(--border, rgba(128,128,128,0.22));
+      font-size: 0.95rem;
+      flex-shrink: 0;
+    }
 
-    /* Fix scroll untuk semua halaman di #app-shell (Pengaturan, Chat, Status, Riwayat Call) */
+    /* Fix scroll untuk semua halaman di #app-shell */
     #app-shell {
       position: fixed !important;
       inset: 0 !important;
@@ -400,7 +414,7 @@ function ensureResponsiveThemeStyles() {
       font-weight: 600;
     }
 
-    /* Proteksi Anti-Screenshot View Once */
+    /* Proteksi Anti-Screenshot & Anti-Screen-Share View Once */
     .view-once-shield {
       position: relative;
       width: 100%;
@@ -411,7 +425,6 @@ function ensureResponsiveThemeStyles() {
       user-select: none;
       -webkit-user-select: none;
       -webkit-touch-callout: none;
-      touch-action: none;
     }
     .view-once-curtain {
       position: absolute;
@@ -423,15 +436,15 @@ function ensureResponsiveThemeStyles() {
       gap: 10px;
       text-align: center;
       padding: 24px;
-      background: rgba(12, 11, 18, 0.94);
+      background: #050507;
       color: #fff;
       z-index: 4;
-      cursor: pointer;
     }
     .view-once-curtain.hidden {
       display: none !important;
     }
-    .view-once-canvas {
+    .view-once-canvas,
+    .view-once-video {
       max-width: 100%;
       max-height: 76vh;
       border-radius: 14px;
@@ -476,8 +489,39 @@ function pushRecentStickerId(stickerId) {
   localStorage.setItem(`putxz-recent-stickers-${me?.id || 'guest'}`, JSON.stringify(next));
 }
 
+function getSeenStatusIds() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(`putxz-seen-statuses-${me?.id || 'guest'}`) || '[]');
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch { return new Set(); }
+}
+function markStatusIdSeen(statusId) {
+  if (!statusId) return;
+  const set = getSeenStatusIds();
+  set.add(statusId);
+  localStorage.setItem(`putxz-seen-statuses-${me?.id || 'guest'}`, JSON.stringify([...set].slice(-300)));
+}
+
 /* ============================================================================
-   ANTI-NOISE & ANTI-LEAK MIC PIPELINE (CALL + VOICE NOTE)
+   DAFTAR SUARA KUSTOM (CHAT, CALL, VIDEOCALL)
+   ============================================================================ */
+function getSoundLibrary(type) {
+  const prefs = getLocalPrefs();
+  const list = prefs[`soundLibrary_${type}`];
+  return Array.isArray(list) ? list : [];
+}
+function getSelectedSoundId(type) {
+  const prefs = getLocalPrefs();
+  return prefs[`selectedSoundId_${type}`] || 'default';
+}
+function getActiveCustomSound(type) {
+  const selectedId = getSelectedSoundId(type);
+  if (selectedId === 'default') return null;
+  return getSoundLibrary(type).find(item => item.id === selectedId) || null;
+}
+
+/* ============================================================================
+   ANTI-NOISE & ANTI-LEAK MIC PIPELINE (CALL + VIDEOCALL + VOICE NOTE)
    ============================================================================ */
 const RAW_MIC_CONSTRAINTS = {
   echoCancellation: { ideal: true },
@@ -583,7 +627,7 @@ function createCleanMicPipeline(rawStream) {
 }
 
 /* ============================================================================
-   SOUND ENGINE (HANYA UNTUK PREVIEW DI PENGATURAN & FALLBACK NON-NOTIF)
+   SOUND ENGINE (CHAT, CALL, VIDEOCALL)
    ============================================================================ */
 function playSynthTone(type = 'chat') {
   try {
@@ -606,7 +650,8 @@ function playSynthTone(type = 'chat') {
         osc.stop(now + i * 0.11 + 0.25);
       });
     } else {
-      [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+      const notes = type === 'videocall' ? [587.33, 783.99, 987.77, 1174.66] : [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((freq, i) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'triangle';
@@ -623,16 +668,13 @@ function playSynthTone(type = 'chat') {
   } catch {}
 }
 
-function playNotificationSound(type = 'chat') {
-  const prefs = getLocalPrefs();
-  if (type === 'chat' && prefs.muteAllChatSounds) return;
-  if (type === 'call' && prefs.muteAllCallSounds) return;
-
-  const customDataUrl = type === 'chat' ? prefs.customChatSound : prefs.customCallSound;
-  if (customDataUrl) {
+function playSoundAssetOrTone(type = 'chat', customSoundObj = null, loop = false) {
+  const chosen = customSoundObj !== undefined ? customSoundObj : getActiveCustomSound(type);
+  if (chosen?.dataUrl) {
     try {
-      const audio = new Audio(customDataUrl);
-      audio.volume = 0.9;
+      const audio = new Audio(chosen.dataUrl);
+      audio.loop = loop;
+      audio.volume = 0.92;
       audio.play().catch(() => playSynthTone(type));
       return audio;
     } catch {}
@@ -641,20 +683,18 @@ function playNotificationSound(type = 'chat') {
   return null;
 }
 
-function startCallRingtone() {
+function startCallRingtone(isVideo = false) {
   stopCallRingtone();
+  const type = isVideo ? 'videocall' : 'call';
   const prefs = getLocalPrefs();
   if (prefs.muteAllCallSounds) return;
-  if (prefs.customCallSound) {
-    try {
-      activeRingAudio = new Audio(prefs.customCallSound);
-      activeRingAudio.loop = true;
-      activeRingAudio.play().catch(() => {});
-      return;
-    } catch {}
+  const chosen = getActiveCustomSound(type) || (isVideo ? getActiveCustomSound('call') : null);
+  if (chosen?.dataUrl) {
+    activeRingAudio = playSoundAssetOrTone(type, chosen, true);
+    return;
   }
-  playSynthTone('call');
-  ringtoneInterval = setInterval(() => playSynthTone('call'), 2200);
+  playSynthTone(type);
+  ringtoneInterval = setInterval(() => playSynthTone(type), 2200);
 }
 
 function stopCallRingtone() {
@@ -767,8 +807,8 @@ async function showSystemChatNotification(sender, message) {
 
   const prefs = getLocalPrefs();
   const muteAll = Boolean(prefs.muteAllChatSounds);
+  const customSound = getActiveCustomSound('chat');
 
-  // Gunakan channel notifikasi sistem HP secara eksklusif agar memakai volume Notifikasi HP & tidak tabrakan suara!
   if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
     try {
       const reg = await navigator.serviceWorker.ready;
@@ -782,6 +822,11 @@ async function showSystemChatNotification(sender, message) {
         previewImage = await getSignedMedia(message.media_path, 'chat-media') || undefined;
       }
 
+      // Jika memakai suara kustom, bunyikan suara kustom dan set silent:true agar tidak tabrakan dengan suara sistem
+      if (!muteAll && customSound?.dataUrl) {
+        playSoundAssetOrTone('chat', customSound, false);
+      }
+
       await reg.showNotification(sender.display_name, {
         body: preview,
         icon: avatarPng,
@@ -789,7 +834,7 @@ async function showSystemChatNotification(sender, message) {
         image: previewImage,
         tag: `putxz-chat-${sender.id}`,
         renotify: true,
-        silent: muteAll,
+        silent: muteAll || Boolean(customSound?.dataUrl),
         timestamp: message.created_at ? new Date(message.created_at).getTime() : Date.now(),
         vibrate: muteAll ? undefined : [150, 70, 150],
         data: {
@@ -812,13 +857,14 @@ async function showSystemChatNotification(sender, message) {
     }
   }
 
-  // Fallback jika izin notifikasi browser belum diaktifkan
-  if (!muteAll) playNotificationSound('chat');
+  if (!muteAll) playSoundAssetOrTone('chat', customSound, false);
 }
 
 async function showSystemCallNotification(caller, call) {
   const prefs = getLocalPrefs();
   const muteAll = Boolean(prefs.muteAllCallSounds);
+  const isVideo = call.kind === 'video';
+  const customSound = getActiveCustomSound(isVideo ? 'videocall' : 'call') || (isVideo ? getActiveCustomSound('call') : null);
 
   if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
     try {
@@ -827,14 +873,18 @@ async function showSystemCallNotification(caller, call) {
       const avatarPng = await buildNotificationAvatarPng(caller);
       const badgePng = buildNotificationBadgePng();
 
+      if (!muteAll && customSound?.dataUrl) {
+        startCallRingtone(isVideo);
+      }
+
       await reg.showNotification(caller.display_name, {
-        body: call.kind === 'video' ? 'Panggilan video masuk · Putxz Chat' : 'Panggilan suara masuk · Putxz Chat',
+        body: isVideo ? 'Panggilan video masuk · Putxz Chat' : 'Panggilan suara masuk · Putxz Chat',
         icon: avatarPng,
         badge: badgePng,
         tag: `putxz-call-${call.id}`,
         requireInteraction: true,
         renotify: true,
-        silent: muteAll,
+        silent: muteAll || Boolean(customSound?.dataUrl),
         vibrate: muteAll ? undefined : [320, 140, 320, 140, 320],
         data: {
           kind: 'call',
@@ -856,7 +906,7 @@ async function showSystemCallNotification(caller, call) {
   }
 
   if (document.visibilityState === 'visible') {
-    startCallRingtone();
+    startCallRingtone(isVideo);
   }
 }
 
@@ -1345,7 +1395,7 @@ function openChatRowMenu(friendId) {
 }
 
 /* ============================================================================
-   JUMP KE PESAN YANG DI-REPLY / BALASAN STATUS
+   JUMP KE PESAN / BUKA STATUS YANG DI-REPLY
    ============================================================================ */
 function jumpToMessage(targetMessageId, statusSnippet = '') {
   if (targetMessageId) {
@@ -1361,28 +1411,15 @@ function jumpToMessage(targetMessageId, statusSnippet = '') {
       return;
     }
   }
-  if (statusSnippet) {
-    const clean = statusSnippet.replace(/^\[STATUS_REPLY:([^\]]+)\]\n/, '').trim();
-    const match = currentMessages.find(m => !m.deleted_at && (m.body || '').includes(clean));
-    if (match) {
-      const row = document.querySelector(`.message-row[data-message-id="${match.id}"]`);
-      if (row) {
-        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        const bubble = row.querySelector('.message-bubble');
-        if (bubble) {
-          bubble.classList.remove('jumped');
-          void bubble.offsetWidth;
-          bubble.classList.add('jumped');
-        }
-        return;
-      }
-    }
+  if (statusSnippet && currentChat) {
+    openUserStatuses(currentChat.id).catch(() => {
+      toast('Status sudah berakhir atau tidak tersedia.');
+    });
   }
-  toast('Pesan asli tidak ditemukan di riwayat yang dimuat.');
 }
 
 /* ============================================================================
-   RUANG CHAT + PISAH TOMBOL GALERI & FILE
+   RUANG CHAT + PISAH TOMBOL GALERI & FILE + KEYBOARD TETAP BERDIRI
    ============================================================================ */
 function setupSplitAttachButtons() {
   const attachBtn = $('attach-button');
@@ -1618,7 +1655,7 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
     if (msg.kind === 'text') {
       const statusPrefixMatch = msg.body.match(/^\[STATUS_REPLY:([^\]]+)\]\n([\s\S]*)$/);
       if (statusPrefixMatch) {
-        body = `<div class="message-status-quote" data-jump-status="${escapeHtml(statusPrefixMatch[1])}"><strong>Balasan Status</strong><span>${escapeHtml(statusPrefixMatch[1])}</span></div><div class="message-body">${escapeHtml(msg.body.replace(/^\[STATUS_REPLY:[^\]]+\]\n/, ''))}</div>`;
+        body = `<div class="message-status-quote" style="cursor:pointer" data-jump-status="${escapeHtml(statusPrefixMatch[1])}"><strong>Balasan Status · Lihat Status</strong><span>${escapeHtml(statusPrefixMatch[1])}</span></div><div class="message-body">${escapeHtml(msg.body.replace(/^\[STATUS_REPLY:[^\]]+\]\n/, ''))}</div>`;
       } else {
         body = `<div class="message-body">${escapeHtml(msg.body)}</div>`;
       }
@@ -1693,12 +1730,19 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
 }
 
 /* ============================================================================
-   LIGHTBOX & PROTEKSI ANTI-SCREENSHOT VIEW ONCE
+   LIGHTBOX & PROTEKSI VIEW ONCE (LANGSUNG TERBUKA + BLOKIR SS/REKAM/SHARE)
    ============================================================================ */
+function isScreenSharingActive() {
+  if (!activeCall) return false;
+  if (activeCall.screenSharing) return true;
+  const tracks = activeCall.localStream?.getVideoTracks() || [];
+  return tracks.some(t => /screen|window|display|monitor/i.test(t.label || ''));
+}
+
 function openMediaLightbox(msg, url, isViewOnce = false) {
   const rawName = msg.media_path ? msg.media_path.split('/').pop().replace(/^[0-9a-f-]{36}-/, '') : `putxz-${Date.now()}`;
-  $('lightbox-title').textContent = isViewOnce ? '① Sekali Lihat (Anti-Screenshot)' : (msg.kind === 'video' ? 'Video' : 'Foto');
-  $('lightbox-subtitle').textContent = isViewOnce ? 'Tahan layar dengan 1 jari untuk melihat' : dateTimeLabel(msg.created_at);
+  $('lightbox-title').textContent = isViewOnce ? '① Sekali Lihat' : (msg.kind === 'video' ? 'Video' : 'Foto');
+  $('lightbox-subtitle').textContent = isViewOnce ? 'Dilindungi dari tangkapan layar & berbagi layar' : dateTimeLabel(msg.created_at);
 
   const dlBtn = $('lightbox-download');
   if (isViewOnce) {
@@ -1712,16 +1756,17 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
 
   const stage = $('lightbox-stage');
   if (isViewOnce) {
+    const blockedByShare = isScreenSharingActive();
     stage.innerHTML = `
       <div class="view-once-shield" id="view-once-shield">
-        <div class="view-once-curtain" id="view-once-curtain">
-          <div style="font-size:2rem">①</div>
-          <strong>Tahan layar dengan 1 jari untuk membuka</strong>
-          <small style="opacity:0.8">Otomatis tertutup & diblokir jika jari dilepas, disentuh 2+ jari, atau keluar layar.</small>
+        <div class="view-once-curtain ${blockedByShare ? '' : 'hidden'}" id="view-once-curtain">
+          <div style="font-size:1.8rem">🔒</div>
+          <strong id="vo-curtain-title">${blockedByShare ? 'Layar ditutup saat berbagi layar / VC' : 'Layar disembunyikan sementara'}</strong>
+          <small id="vo-curtain-desc">${blockedByShare ? 'Hentikan berbagi layar untuk melihat foto/video sekali lihat.' : 'Tahan atau sentuh layar untuk melihat kembali.'}</small>
         </div>
         ${msg.kind === 'video'
-          ? `<video id="vo-video" src="${escapeHtml(url)}" playsinline muted loop controlsList="nodownload nofullscreen" style="max-width:100%;max-height:76vh;pointer-events:none;opacity:0"></video>`
-          : `<canvas id="vo-canvas" class="view-once-canvas" style="opacity:0"></canvas>`
+          ? `<video id="vo-video" class="view-once-video" src="${escapeHtml(url)}" playsinline autoplay loop controlsList="nodownload nofullscreen" style="${blockedByShare ? 'opacity:0' : 'opacity:1'}"></video>`
+          : `<canvas id="vo-canvas" class="view-once-canvas" style="${blockedByShare ? 'opacity:0' : 'opacity:1'}"></canvas>`
         }
       </div>
     `;
@@ -1743,12 +1788,11 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
         const ctx = voCanvas.getContext('2d');
         ctx.drawImage(img, 0, 0, voCanvas.width, voCanvas.height);
 
-        // Watermark diagonal tipis anti-bocor
         ctx.save();
-        ctx.globalAlpha = 0.16;
+        ctx.globalAlpha = 0.14;
         ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 15px sans-serif';
-        ctx.rotate(-0.35);
+        ctx.font = 'bold 14px sans-serif';
+        ctx.rotate(-0.32);
         const wm = `@${profile?.username || 'putxz'} · SEKALI LIHAT`;
         for (let y = -voCanvas.height; y < voCanvas.height * 2; y += 95) {
           for (let x = -voCanvas.width; x < voCanvas.width * 2; x += 240) {
@@ -1760,7 +1804,9 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
       img.src = url;
     }
 
-    const hideContent = () => {
+    const maskViewOnce = (reasonTitle, reasonDesc) => {
+      if ($('vo-curtain-title')) $('vo-curtain-title').textContent = reasonTitle;
+      if ($('vo-curtain-desc')) $('vo-curtain-desc').textContent = reasonDesc;
       curtain.classList.remove('hidden');
       if (voCanvas) voCanvas.style.opacity = '0';
       if (voVideo) {
@@ -1769,12 +1815,15 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
       }
     };
 
-    const revealContent = () => {
+    const unmaskIfSafe = () => {
+      if (isScreenSharingActive()) {
+        maskViewOnce('Layar ditutup saat berbagi layar', 'Tidak dapat menampilkan media sekali lihat saat berbagi layar aktif.');
+        return;
+      }
       curtain.classList.add('hidden');
       if (voCanvas) voCanvas.style.opacity = '1';
       if (voVideo) {
         voVideo.style.opacity = '1';
-        voVideo.muted = false;
         voVideo.play().catch(() => {});
       }
     };
@@ -1782,38 +1831,31 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
     shield.addEventListener('touchstart', (e) => {
       if (e.touches.length >= 2) {
         e.preventDefault();
-        closeLightbox();
-        toast('Screenshot diblokir pada media sekali lihat.', 'error');
+        maskViewOnce('Terdeteksi multi-sentuh / screenshot', 'Layar ditutup otomatis.');
         return;
       }
-      revealContent();
+      unmaskIfSafe();
     }, { passive: false });
 
     shield.addEventListener('touchmove', (e) => {
       if (e.touches.length >= 2) {
         e.preventDefault();
-        closeLightbox();
-        toast('Screenshot diblokir pada media sekali lihat.', 'error');
+        maskViewOnce('Terdeteksi multi-sentuh / screenshot', 'Layar ditutup otomatis.');
       }
     }, { passive: false });
 
-    shield.addEventListener('touchend', hideContent);
-    shield.addEventListener('touchcancel', () => closeLightbox());
-
-    shield.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse') revealContent();
-    });
-    shield.addEventListener('pointerup', (e) => {
-      if (e.pointerType === 'mouse') hideContent();
-    });
     shield.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      closeLightbox();
+      maskViewOnce('Aksi diblokir', 'Layar disembunyikan.');
     });
+
+    activeLightboxState = { isViewOnce, maskViewOnce, unmaskIfSafe };
   } else if (msg.kind === 'video') {
     stage.innerHTML = `<video src="${escapeHtml(url)}" controls autoplay playsinline oncontextmenu="return false"></video>`;
+    activeLightboxState = { isViewOnce: false };
   } else {
     stage.innerHTML = `<img src="${escapeHtml(url)}" alt="Media" draggable="false" oncontextmenu="return false">`;
+    activeLightboxState = { isViewOnce: false };
   }
 
   const cap = $('lightbox-caption');
@@ -1824,7 +1866,6 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
     cap.classList.add('hidden');
   }
 
-  activeLightboxState = { isViewOnce };
   $('media-lightbox').classList.remove('hidden');
   history.pushState({ screen: 'lightbox' }, '');
 }
@@ -1843,19 +1884,27 @@ function closeLightbox() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && activeLightboxState?.isViewOnce) {
-    closeLightbox();
-    toast('Media sekali lihat ditutup demi privasi.');
+  if (activeLightboxState?.isViewOnce) {
+    if (document.hidden) {
+      activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Ketuk layar saat kembali ke aplikasi untuk melihat.');
+    } else {
+      activeLightboxState.unmaskIfSafe?.();
+    }
   }
 });
 window.addEventListener('blur', () => {
   if (activeLightboxState?.isViewOnce) {
-    closeLightbox();
+    activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Terdeteksi pindah layar / overlay perekam.');
+  }
+});
+window.addEventListener('focus', () => {
+  if (activeLightboxState?.isViewOnce && !document.hidden) {
+    activeLightboxState.unmaskIfSafe?.();
   }
 });
 window.addEventListener('keydown', (e) => {
-  if (activeLightboxState?.isViewOnce && (e.key === 'PrintScreen' || e.key === 'VolumeDown' || e.metaKey || e.ctrlKey)) {
-    closeLightbox();
+  if (activeLightboxState?.isViewOnce && (e.key === 'PrintScreen' || e.key === 'VolumeDown' || e.key === 'VolumeUp')) {
+    activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Tombol tangkapan layar terdeteksi.');
   }
 });
 
@@ -1879,6 +1928,10 @@ async function sendMessage({ body = '', kind = 'text', caption = '', media_path 
   $('message-input').value = '';
   $('message-input').style.height = '40px';
   replyTarget = null; $('reply-bar').classList.add('hidden');
+  // Pertahankan fokus input agar keyboard HP tetap berdiri dan tidak turun
+  if (kind === 'text') {
+    requestAnimationFrame(() => $('message-input')?.focus({ preventScroll: true }));
+  }
   renderChatList().catch(console.warn);
 }
 
@@ -1924,7 +1977,7 @@ function showMediaCaptionDialog(file) {
     <div class="modal-form">
       ${preview}
       <label class="view-once-toggle">
-        <span>① Sekali Lihat (anti-screenshot & hilang setelah dibuka)</span>
+        <span>① Sekali Lihat (anti-SS, anti-rekam & tertutup saat berbagi layar)</span>
         <input id="media-view-once" class="switch" type="checkbox">
       </label>
       <label>Caption<textarea id="media-caption" class="field-textarea" maxlength="1000" placeholder="Tambahkan caption..."></textarea></label>
@@ -2169,7 +2222,7 @@ async function showFriendRequests() {
 }
 
 /* ============================================================================
-   STATUS (SW)
+   STATUS (SW) + OTOMATIS BUKA CERITA BARU YANG BELUM DILIHAT
    ============================================================================ */
 async function refreshStoriesStrip() {
   const { data, error } = await supabase
@@ -2250,7 +2303,7 @@ async function loadStatuses() {
     `);
   }
 
-  $('status-list').innerHTML = `<button class="status-card status-own-card" id="status-create-card"><span>＋</span><strong>Buat status</strong><small>Foto, video, atau teks</small></button>` + cards.join('');
+  $('status-list').innerHTML = `<button class="status-card status-own-card" id="status-create-card"><span>＋</span><strong>Buat status</strong><small>Foto atau video</small></button>` + cards.join('');
   $('status-create-card').addEventListener('click', createStatus);
   $('status-list').querySelectorAll('[data-open-user-status]').forEach(btn => {
     btn.addEventListener('click', () => openUserStatuses(btn.dataset.openUserStatus));
@@ -2258,20 +2311,20 @@ async function loadStatuses() {
 }
 
 async function createStatus() {
-  openModal('Buat status', `<div class="modal-form"><label>Isi teks / caption<textarea id="status-body" class="field-textarea" maxlength="1000" placeholder="Apa yang sedang terjadi?"></textarea></label><label>Foto atau video (opsional)<input id="status-file" class="field-input" type="file" accept="image/*,video/*,*/*"></label><label>Warna latar (untuk status teks)<select id="status-background" class="field-select"><option value="#6c42d9">Ungu</option><option value="#176c70">Teal</option><option value="#be5a77">Pink</option><option value="#24212b">Hitam</option></select></label><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="status-publish" class="btn primary">Bagikan</button></div></div>`);
+  openModal('Buat status', `<div class="modal-form"><label>Isi teks / caption<textarea id="status-body" class="field-textarea" maxlength="1000" placeholder="Apa yang sedang terjadi?"></textarea></label><label>Pilih dari Galeri (Foto / Video)<input id="status-file" class="field-input" type="file" accept="image/*,video/*"></label><label>Warna latar (untuk status teks)<select id="status-background" class="field-select"><option value="#6c42d9">Ungu</option><option value="#176c70">Teal</option><option value="#be5a77">Pink</option><option value="#24212b">Hitam</option></select></label><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="status-publish" class="btn primary">Bagikan</button></div></div>`);
   $('status-publish').addEventListener('click', async e => {
     const btn = e.currentTarget; setBusy(btn, true, 'Mengunggah…');
     try {
       const file = $('status-file').files[0];
       const body = $('status-body').value.trim();
-      if (!file && !body) throw new Error('Isi teks atau pilih foto/video.');
+      if (!file && !body) throw new Error('Isi teks atau pilih foto/video dari galeri.');
       let path = null;
       let kind = 'text';
       if (file) {
         if (file.size > 50 * 1024 * 1024) throw new Error('Ukuran video/foto maksimal 50 MB.');
         const detected = detectMediaKindAndMime(file);
         if (!['image', 'video'].includes(detected.kind)) {
-          throw new Error('Pilih file foto atau video yang valid.');
+          throw new Error('Pilih file foto atau video dari galeri.');
         }
         kind = detected.kind;
         const safeName = (file.name || `status-${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80);
@@ -2312,7 +2365,16 @@ async function openUserStatuses(userId) {
   if (error || !data?.length) return toast(error?.message || 'Belum ada status.', 'error');
   const person = userId === me.id ? profile : friends.find(f => f.id === userId);
   if (!person) return;
-  openWaStatusViewer(person, data, 0);
+
+  // Otomatis mulai dari status baru yang belum dilihat (jika status lama sudah dilihat)
+  let startIdx = 0;
+  if (userId !== me.id) {
+    const seenSet = getSeenStatusIds();
+    const firstUnseen = data.findIndex(item => !seenSet.has(item.id));
+    startIdx = firstUnseen >= 0 ? firstUnseen : 0;
+  }
+
+  openWaStatusViewer(person, data, startIdx);
 }
 
 function closeWaStatusViewer() {
@@ -2327,6 +2389,7 @@ function closeWaStatusViewer() {
 
 async function recordStatusView(status) {
   if (!status || status.user_id === me.id) return;
+  markStatusIdSeen(status.id);
   try {
     await supabase.from('status_views').upsert(
       { status_id: status.id, viewer_id: me.id, viewed_at: new Date().toISOString() },
@@ -2778,7 +2841,6 @@ function openStickerPicker() {
   const recentIds = getRecentStickerIds();
   const recentStickers = recentIds.map(id => byId.get(id)).filter(Boolean);
 
-  // Kelompokkan stiker berdasarkan paket (pack_id) secara terpisah
   const packGroups = [];
   const usedPackIds = new Set();
 
@@ -2794,7 +2856,6 @@ function openStickerPicker() {
     });
   }
 
-  // Jika ada stiker tanpa pack_id yang cocok di stickerPacks
   const ungrouped = mineItems.filter(s => !usedPackIds.has(s.pack_id));
   if (ungrouped.length) {
     packGroups.push({
@@ -2941,7 +3002,6 @@ async function importTelegramStickers() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Impor gagal');
 
-      // Pastikan judul paket di database memakai nama @namapaket dari Telegram secara otomatis
       if (packSlug) {
         const { data: latestPacks } = await supabase
           .from('sticker_packs')
@@ -2971,8 +3031,114 @@ async function importTelegramStickers() {
 }
 
 /* ============================================================================
-   PENGATURAN & OWNER PANEL
+   PENGATURAN, DAFTAR SUARA (CHAT/CALL/VIDCALL), PRIVASI STATUS & OWNER PANEL
    ============================================================================ */
+function renderSoundListBrowser(type) {
+  const container = $(`sound-browser-${type}`);
+  if (!container) return;
+  const list = getSoundLibrary(type);
+  const activeId = getSelectedSoundId(type);
+
+  const items = [
+    { id: 'default', name: 'Default Sistem HP', sub: 'Nada bawaan notifikasi / dering', isDefault: true },
+    ...list
+  ];
+
+  container.innerHTML = items.map(item => {
+    const isSelected = activeId === item.id;
+    return `
+      <button type="button" class="owner-account-item ${isSelected ? 'selected' : ''}" data-pick-sound="${escapeHtml(item.id)}" data-sound-type="${escapeHtml(type)}">
+        <span class="owner-account-left">
+          <span class="sound-icon-chip">${item.isDefault ? '🔔' : '🎵'}</span>
+          <span class="owner-account-meta">
+            <strong>${escapeHtml(item.name)}</strong>
+            <small>${escapeHtml(item.sub || 'Ketuk untuk memakai suara ini')}</small>
+          </span>
+        </span>
+        <span class="owner-account-badge">${isSelected ? 'Aktif ✓' : 'Pakai'}</span>
+      </button>
+    `;
+  }).join('');
+
+  container.querySelectorAll('[data-pick-sound]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const sid = btn.dataset.pickSound;
+      saveLocalPrefs({ [`selectedSoundId_${type}`]: sid });
+      renderSoundListBrowser(type);
+      const chosen = sid === 'default' ? null : getSoundLibrary(type).find(x => x.id === sid);
+      playSoundAssetOrTone(type, chosen, false);
+      toast(`Suara ${type} diatur ke: ${chosen ? chosen.name : 'Default Sistem HP'}`, 'success');
+    });
+  });
+}
+
+async function importCustomSoundFile(type, file) {
+  if (!file) return;
+  if (file.size > 4 * 1024 * 1024) {
+    return toast('Ukuran file suara maksimal 4 MB.', 'error');
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const dataUrl = reader.result;
+    const cleanName = (file.name || `suara-${Date.now()}`).replace(/\.[a-z0-9]+$/i, '').slice(0, 36);
+    const id = `${type}-${Date.now()}`;
+    const existing = getSoundLibrary(type);
+    const nextList = [{ id, name: cleanName, sub: file.name, dataUrl }, ...existing];
+    saveLocalPrefs({
+      [`soundLibrary_${type}`]: nextList,
+      [`selectedSoundId_${type}`]: id
+    });
+    renderSoundListBrowser(type);
+    playSoundAssetOrTone(type, nextList[0], false);
+    toast(`Suara "${cleanName}" berhasil diimpor & dipasang.`, 'success');
+  };
+  reader.readAsDataURL(file);
+}
+
+function renderStatusAudienceBrowser() {
+  const container = $('status-audience-browser');
+  if (!container) return;
+  const prefs = getLocalPrefs();
+  const mode = prefs.statusPrivacyMode || 'all';
+
+  const options = [
+    { id: 'all', title: 'Semua teman saya', sub: 'Semua teman dapat melihat status 24 jam' },
+    { id: 'except', title: 'Teman saya kecuali…', sub: `Sembunyikan dari ${(prefs.statusExcluded || []).length} teman terpilih` },
+    { id: 'only', title: 'Hanya bagikan dengan…', sub: `Hanya terlihat oleh ${(prefs.statusIncluded || []).length} teman terpilih` }
+  ];
+
+  container.innerHTML = options.map(opt => {
+    const isSelected = mode === opt.id;
+    return `
+      <button type="button" class="owner-account-item ${isSelected ? 'selected' : ''}" data-pick-audience="${opt.id}">
+        <span class="owner-account-left">
+          <span class="sound-icon-chip">${opt.id === 'all' ? '👥' : opt.id === 'except' ? '🚫' : '✓'}</span>
+          <span class="owner-account-meta">
+            <strong>${escapeHtml(opt.title)}</strong>
+            <small>${escapeHtml(opt.sub)}</small>
+          </span>
+        </span>
+        <span class="owner-account-badge">${isSelected ? 'Terpilih ✓' : 'Pilih'}</span>
+      </button>
+    `;
+  }).join('');
+
+  container.querySelectorAll('[data-pick-audience]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const pickedMode = btn.dataset.pickAudience;
+      saveLocalPrefs({ statusPrivacyMode: pickedMode });
+      renderStatusAudienceBrowser();
+      const pickBtnWrap = $('status-audience-pick-wrap');
+      if (pickBtnWrap) {
+        pickBtnWrap.innerHTML = pickedMode === 'all'
+          ? ''
+          : `<button type="button" id="pick-status-friends" class="btn secondary small">Pilih daftar teman (${pickedMode === 'except' ? (getLocalPrefs().statusExcluded || []).length + ' dikecualikan' : (getLocalPrefs().statusIncluded || []).length + ' dipilih'})</button>`;
+        $('pick-status-friends')?.addEventListener('click', openStatusAudiencePicker);
+      }
+    });
+  });
+}
+
 function renderOwnerAccountBrowser(filterText = '') {
   const listEl = $('owner-account-list');
   if (!listEl) return;
@@ -3110,27 +3276,45 @@ function renderSettings() {
 
     <section class="settings-card">
       <h3>Suara & Notifikasi</h3>
-      <p class="modal-help" style="margin-bottom:10px">Notifikasi chat & panggilan masuk mengikuti channel <strong>Notifikasi Sistem HP</strong> (bukan volume Media) agar tidak bertabrakan suara.</p>
+      <p class="modal-help" style="margin-bottom:10px">Impor suara kustom lalu ketuk nama suara di daftar untuk langsung memakainya. Item pertama selalu <strong>Default Sistem HP</strong>.</p>
       <div class="settings-row">
-        <div>
-          <strong>Tes notifikasi sistem HP</strong>
-          <small>Cek tampilan notif, avatar, dan suara notifikasi HP.</small>
-        </div>
+        <div><strong>Tes notifikasi sistem HP</strong><small>Cek tampilan notif, avatar, dan suara.</small></div>
         <button type="button" id="test-system-notif" class="btn primary small">Tes Notif</button>
       </div>
       <div class="settings-row">
-        <div>
-          <strong>Bisukan notifikasi chat</strong>
-          <small>Kirim notifikasi senyap tanpa suara/getar.</small>
-        </div>
+        <div><strong>Bisukan notifikasi chat</strong><small>Kirim notifikasi senyap tanpa suara/getar.</small></div>
         <input id="mute-all-chat-sound" class="switch" type="checkbox" ${prefs.muteAllChatSounds ? 'checked' : ''}>
       </div>
       <div class="settings-row">
-        <div>
-          <strong>Bisukan notifikasi panggilan masuk</strong>
-          <small>Senyapkan notifikasi telepon masuk.</small>
-        </div>
+        <div><strong>Bisukan notifikasi panggilan masuk</strong><small>Senyapkan notifikasi telepon & video call masuk.</small></div>
         <input id="mute-all-call-sound" class="switch" type="checkbox" ${prefs.muteAllCallSounds ? 'checked' : ''}>
+      </div>
+
+      <div style="margin-top:14px">
+        <div class="settings-row" style="padding:6px 0">
+          <div><strong>Suara Notifikasi Chat</strong><small>Ketuk suara di bawah untuk memakai.</small></div>
+          <button type="button" id="import-sound-chat-btn" class="btn secondary small">＋ Impor</button>
+          <input id="import-sound-chat-file" type="file" accept="audio/*" hidden>
+        </div>
+        <div id="sound-browser-chat" class="owner-account-browser"></div>
+      </div>
+
+      <div style="margin-top:14px">
+        <div class="settings-row" style="padding:6px 0">
+          <div><strong>Suara Dering Panggilan (Call)</strong><small>Ketuk suara di bawah untuk memakai.</small></div>
+          <button type="button" id="import-sound-call-btn" class="btn secondary small">＋ Impor</button>
+          <input id="import-sound-call-file" type="file" accept="audio/*" hidden>
+        </div>
+        <div id="sound-browser-call" class="owner-account-browser"></div>
+      </div>
+
+      <div style="margin-top:14px">
+        <div class="settings-row" style="padding:6px 0">
+          <div><strong>Suara Dering Video Call</strong><small>Ketuk suara di bawah untuk memakai.</small></div>
+          <button type="button" id="import-sound-vidcall-btn" class="btn secondary small">＋ Impor</button>
+          <input id="import-sound-vidcall-file" type="file" accept="audio/*" hidden>
+        </div>
+        <div id="sound-browser-videocall" class="owner-account-browser"></div>
       </div>
     </section>
 
@@ -3139,15 +3323,16 @@ function renderSettings() {
       <div class="settings-row"><div><strong>Tampilkan status online</strong><small>Teman dapat melihat saat kamu aktif.</small></div><input id="privacy-online" class="switch" type="checkbox" ${profile.show_online ? 'checked' : ''}></div>
       <div class="settings-row"><div><strong>Tampilkan terakhir dilihat</strong><small>Teman dapat melihat waktu terakhir aktif.</small></div><input id="privacy-lastseen" class="switch" type="checkbox" ${profile.show_last_seen ? 'checked' : ''}></div>
       <div class="settings-row"><div><strong>Bagikan status ke teman</strong><small>Aktifkan visibilitas status 24 jam.</small></div><input id="privacy-status" class="switch" type="checkbox" ${profile.show_status_to_friends ? 'checked' : ''}></div>
-      <label class="modal-form" style="margin-top:10px">Siapa yang dapat melihat status saya
-        <select id="status-audience-mode" class="field-select">
-          <option value="all" ${statusPrivacyMode === 'all' ? 'selected' : ''}>Semua teman saya</option>
-          <option value="except" ${statusPrivacyMode === 'except' ? 'selected' : ''}>Teman saya kecuali…</option>
-          <option value="only" ${statusPrivacyMode === 'only' ? 'selected' : ''}>Hanya bagikan dengan…</option>
-        </select>
-      </label>
-      ${statusPrivacyMode !== 'all' ? `<button type="button" id="pick-status-friends" class="btn secondary small" style="margin-bottom:10px">Pilih daftar teman (${statusPrivacyMode === 'except' ? (prefs.statusExcluded || []).length + ' dikecualikan' : (prefs.statusIncluded || []).length + ' dipilih'})</button>` : ''}
-      <div><button id="save-privacy" class="btn primary small">Simpan privasi</button></div>
+
+      <div style="margin-top:12px">
+        <p class="modal-help" style="margin-bottom:8px"><strong>Siapa yang dapat melihat status saya</strong></p>
+        <div id="status-audience-browser" class="owner-account-browser"></div>
+      </div>
+
+      <div id="status-audience-pick-wrap" style="margin-top:10px">
+        ${statusPrivacyMode !== 'all' ? `<button type="button" id="pick-status-friends" class="btn secondary small">Pilih daftar teman (${statusPrivacyMode === 'except' ? (prefs.statusExcluded || []).length + ' dikecualikan' : (prefs.statusIncluded || []).length + ' dipilih'})</button>` : ''}
+      </div>
+      <div style="margin-top:12px"><button id="save-privacy" class="btn primary small">Simpan privasi</button></div>
     </section>
 
     <section class="settings-card">
@@ -3196,7 +3381,7 @@ function renderSettings() {
       <h3>Tentang Aplikasi Putxz Chat</h3>
       <p class="modal-help">
         <strong>Putxz Chat · Versi 1.0</strong><br>
-        Aplikasi pesan instan pribadi dengan obrolan real-time, stiker paket Telegram, status 24 jam, serta panggilan suara & video terenkripsi WebRTC.
+        Aplikasi pesan instan pribadi dengan obrolan real-time, stiker paket Telegram, status 24 jam, berbagi layar, serta panggilan suara & video terenkripsi WebRTC.
       </p>
     </section>
   `;
@@ -3223,30 +3408,40 @@ function renderSettings() {
 
   $('test-system-notif').addEventListener('click', async () => {
     await requestNotificationPermissionIfNeeded();
+    const customSound = getActiveCustomSound('chat');
+    if (customSound?.dataUrl) playSoundAssetOrTone('chat', customSound, false);
     if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
       const reg = await navigator.serviceWorker.ready;
       const avatarPng = await buildNotificationAvatarPng(profile);
       const badgePng = buildNotificationBadgePng();
       await reg.showNotification(profile.display_name, {
-        body: 'Tes notifikasi sistem HP · Suara & tampilan aktif',
+        body: `Tes notifikasi · Suara: ${customSound ? customSound.name : 'Default Sistem HP'}`,
         icon: avatarPng,
         badge: badgePng,
         tag: 'putxz-test-notif',
         renotify: true,
+        silent: Boolean(customSound?.dataUrl),
         vibrate: [150, 70, 150]
       });
-    } else {
-      toast('Izinkan notifikasi di pengaturan browser/HP terlebih dahulu.', 'error');
+    } else if (!customSound?.dataUrl) {
+      playSynthTone('chat');
     }
   });
 
   $('mute-all-chat-sound').addEventListener('change', e => saveLocalPrefs({ muteAllChatSounds: e.target.checked }));
   $('mute-all-call-sound').addEventListener('change', e => saveLocalPrefs({ muteAllCallSounds: e.target.checked }));
 
-  $('status-audience-mode').addEventListener('change', e => {
-    saveLocalPrefs({ statusPrivacyMode: e.target.value });
-    renderSettings();
+  ['chat', 'call', 'videocall'].forEach(type => {
+    renderSoundListBrowser(type);
+    $(`import-sound-${type}-btn`)?.addEventListener('click', () => $(`import-sound-${type}-file`)?.click());
+    $(`import-sound-${type}-file`)?.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (file) importCustomSoundFile(type, file);
+      e.target.value = '';
+    });
   });
+
+  renderStatusAudienceBrowser();
   $('pick-status-friends')?.addEventListener('click', openStatusAudiencePicker);
 }
 
@@ -3402,8 +3597,25 @@ function bindReplySwipe() {
 }
 
 /* ============================================================================
-   CALL & VIDEO CALL
+   CALL, VIDEOCALL & BERBAGI LAYAR (SCREEN SHARE)
    ============================================================================ */
+function ensureScreenShareButton() {
+  if ($('share-screen-call')) return;
+  const flipBtn = $('flip-camera');
+  if (!flipBtn) return;
+
+  const shareBtn = document.createElement('button');
+  shareBtn.type = 'button';
+  shareBtn.id = 'share-screen-call';
+  shareBtn.className = flipBtn.className;
+  shareBtn.innerHTML = SVG_SCREEN;
+  shareBtn.title = 'Berbagi Layar';
+  shareBtn.setAttribute('aria-label', 'Berbagi Layar');
+  flipBtn.insertAdjacentElement('afterend', shareBtn);
+
+  shareBtn.addEventListener('click', toggleScreenShare);
+}
+
 function secureMediaCheck() {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     throw new Error('Mikrofon dan kamera memerlukan HTTPS yang valid. Buka aplikasi dari URL https:// Vercel.');
@@ -3433,17 +3645,20 @@ async function acquireCameraStream(preferredFacing = 'user', preferDeviceId = nu
 
 function updateCallControlStates() {
   if (!activeCall) return;
+  ensureScreenShareButton();
   const audioTrack = activeCall.localStream?.getAudioTracks()[0];
   const videoTrack = activeCall.localStream?.getVideoTracks()[0];
   const muted = !audioTrack || !audioTrack.enabled;
-  const camOn = Boolean(videoTrack && videoTrack.enabled && activeCall.cameraEnabled);
+  const isSharing = Boolean(activeCall.screenSharing);
+  const camOn = Boolean(videoTrack && videoTrack.enabled && activeCall.cameraEnabled && !isSharing);
 
   $('mute-call').classList.toggle('active', muted);
-  $('camera-call').classList.toggle('active', !camOn);
+  $('camera-call').classList.toggle('active', !camOn && !isSharing);
   $('flip-camera').disabled = !camOn;
   $('flip-camera').style.opacity = camOn ? '1' : '0.45';
+  $('share-screen-call')?.classList.toggle('active', isSharing);
 
-  $('local-video').classList.toggle('hidden', !camOn);
+  $('local-video').classList.toggle('hidden', !videoTrack || (!activeCall.cameraEnabled && !isSharing));
   $('remote-video').classList.toggle('hidden', activeCall.kind !== 'video' && !activeCall.remoteStream?.getVideoTracks().length);
 
   syncFloatingCallView();
@@ -3460,7 +3675,7 @@ function syncFloatingCallView() {
     floatingVideo.srcObject = activeCall.remoteStream;
     floatingVideo.classList.remove('hidden');
     floatingFallback.classList.add('hidden');
-  } else if (localVidTracks.length && activeCall.cameraEnabled) {
+  } else if (localVidTracks.length && (activeCall.cameraEnabled || activeCall.screenSharing)) {
     floatingVideo.srcObject = activeCall.localStream;
     floatingVideo.classList.remove('hidden');
     floatingFallback.classList.add('hidden');
@@ -3468,6 +3683,103 @@ function syncFloatingCallView() {
     floatingVideo.srcObject = null;
     floatingVideo.classList.add('hidden');
     floatingFallback.classList.remove('hidden');
+  }
+}
+
+async function stopScreenShare(restoreCamera = true) {
+  if (!activeCall) return;
+  const screenTrack = activeCall.screenTrack;
+  activeCall.screenSharing = false;
+  activeCall.screenTrack = null;
+
+  if (screenTrack) {
+    try { screenTrack.onended = null; screenTrack.stop(); } catch {}
+    try { activeCall.localStream?.removeTrack(screenTrack); } catch {}
+  }
+
+  const sender = activeCall.pc?.getSenders().find(s => s.track?.kind === 'video' || (s.track === null && activeCall.kind === 'video'));
+
+  if (restoreCamera && activeCall.cameraEnabled) {
+    try {
+      const camStream = await acquireCameraStream(activeCall.facingMode || 'user');
+      const camTrack = camStream.getVideoTracks()[0];
+      if (camTrack) {
+        activeCall.localStream.addTrack(camTrack);
+        if (sender) await sender.replaceTrack(camTrack);
+        else activeCall.pc?.addTrack(camTrack, activeCall.localStream);
+        $('local-video').srcObject = activeCall.localStream;
+      }
+    } catch {
+      if (sender) await sender.replaceTrack(null);
+    }
+  } else if (sender) {
+    await sender.replaceTrack(null);
+  }
+
+  updateCallControlStates();
+  if (activeLightboxState?.isViewOnce) {
+    activeLightboxState.unmaskIfSafe?.();
+  }
+}
+
+async function toggleScreenShare() {
+  if (!activeCall) return;
+  if (activeCall.screenSharing) {
+    await stopScreenShare(true);
+    toast('Berbagi layar dihentikan.');
+    return;
+  }
+
+  try {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      throw new Error('Perangkat atau browser ini tidak mendukung berbagi layar (getDisplayMedia).');
+    }
+
+    const displayStream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 24, max: 30 } },
+      audio: false
+    });
+    const screenTrack = displayStream.getVideoTracks()[0];
+    if (!screenTrack) throw new Error('Track layar tidak ditemukan.');
+
+    // Hentikan track kamera lama jika ada agar tidak tumpang tindih
+    for (const oldCam of (activeCall.localStream?.getVideoTracks() || [])) {
+      activeCall.localStream.removeTrack(oldCam);
+      try { oldCam.stop(); } catch {}
+    }
+
+    activeCall.screenTrack = screenTrack;
+    activeCall.screenSharing = true;
+    activeCall.kind = 'video';
+    activeCall.cameraEnabled = true;
+    activeCall.localStream.addTrack(screenTrack);
+    $('local-video').srcObject = activeCall.localStream;
+
+    const videoSender = activeCall.pc?.getSenders().find(s => s.track?.kind === 'video');
+    if (videoSender) {
+      await videoSender.replaceTrack(screenTrack);
+    } else if (activeCall.pc) {
+      activeCall.pc.addTrack(screenTrack, activeCall.localStream);
+      const offer = await activeCall.pc.createOffer();
+      await activeCall.pc.setLocalDescription(offer);
+      await sendCallSignal('offer', offer);
+    }
+
+    // Tutup media sekali lihat yang sedang dibuka agar tidak bocor saat berbagi layar
+    if (activeLightboxState?.isViewOnce) {
+      activeLightboxState.maskViewOnce?.('Layar ditutup saat berbagi layar', 'Tidak dapat menampilkan media sekali lihat saat berbagi layar aktif.');
+    }
+
+    screenTrack.onended = () => {
+      if (activeCall?.screenSharing) {
+        stopScreenShare(true).then(() => toast('Berbagi layar selesai.'));
+      }
+    };
+
+    updateCallControlStates();
+    toast('Berbagi layar aktif.', 'success');
+  } catch (err) {
+    toast(err.message || 'Gagal memulai berbagi layar.', 'error');
   }
 }
 
@@ -3520,7 +3832,9 @@ async function startCall(friend, kind) {
       remoteCandidates: [],
       startedAt: null,
       facingMode: 'user',
-      cameraEnabled: callKind === 'video'
+      cameraEnabled: callKind === 'video',
+      screenSharing: false,
+      screenTrack: null
     };
     await prepareCallUi(friend, callKind, 'Memanggil…');
     await setupPeerConnection();
@@ -3539,13 +3853,14 @@ async function startCall(friend, kind) {
 
 async function showIncomingCall(call) {
   const friend = friends.find(f => f.id === call.caller_id); if (!friend) return;
+  const isVideo = call.kind === 'video';
   incomingCall = { call, friend };
   $('incoming-name').textContent = friend.display_name;
-  $('incoming-kind').textContent = call.kind === 'video' ? 'Video call' : 'Voice call';
+  $('incoming-kind').textContent = isVideo ? 'Video call' : 'Voice call';
   $('incoming-call').classList.remove('hidden');
 
   if (document.visibilityState === 'visible') {
-    startCallRingtone();
+    startCallRingtone(isVideo);
   } else {
     showSystemCallNotification(friend, call);
   }
@@ -3581,7 +3896,9 @@ async function acceptIncomingCall() {
       remoteCandidates: [],
       startedAt: null,
       facingMode: 'user',
-      cameraEnabled: callKind === 'video'
+      cameraEnabled: callKind === 'video',
+      screenSharing: false,
+      screenTrack: null
     };
     $('incoming-call').classList.add('hidden'); incomingCall = null;
     await prepareCallUi(friend, callKind, 'Menghubungkan…');
@@ -3742,6 +4059,9 @@ function startCallTimer() {
 
 async function toggleCallCamera() {
   if (!activeCall) return;
+  if (activeCall.screenSharing) {
+    await stopScreenShare(false);
+  }
   try {
     const existingVideoTrack = activeCall.localStream?.getVideoTracks()[0];
     if (!existingVideoTrack || existingVideoTrack.readyState === 'ended') {
@@ -3779,7 +4099,7 @@ async function toggleCallCamera() {
 }
 
 async function flipCallCamera() {
-  if (!activeCall) return;
+  if (!activeCall || activeCall.screenSharing) return;
   const oldTrack = activeCall.localStream?.getVideoTracks()[0];
   if (!oldTrack || !activeCall.cameraEnabled) {
     return toast('Nyalakan kamera terlebih dahulu.');
@@ -3883,6 +4203,7 @@ async function closeActiveCall(remote = false) {
   if (callDurationTimer) clearInterval(callDurationTimer); callDurationTimer = null;
   if (activeCall) {
     const call = activeCall;
+    try { call.screenTrack?.stop(); } catch {}
     if (!remote) {
       try { await supabase.from('call_signals').insert({ call_id: call.id, from_user: me.id, signal_type: 'bye', payload: {} }); } catch {}
       try { await supabase.from('calls').update({ status: 'ended', ended_at: new Date().toISOString() }).eq('id', call.id); } catch {}
@@ -3899,10 +4220,14 @@ async function closeActiveCall(remote = false) {
   $('local-video').srcObject = null;
   $('remote-audio').srcObject = null;
   $('floating-video').srcObject = null;
+  if (activeLightboxState?.isViewOnce) {
+    activeLightboxState.unmaskIfSafe?.();
+  }
 }
 
 window.addEventListener('beforeunload', () => {
   if (activeCall) {
+    try { activeCall.screenTrack?.stop(); } catch {}
     try { activeCall.micPipeline?.cleanup(); } catch {}
     try { activeCall.localStream?.getTracks().forEach(t => t.stop()); } catch {}
   }
@@ -4013,6 +4338,7 @@ function bindEvents() {
   setupBackNavigationGuard();
   setupFloatingCallDrag();
   setupSplitAttachButtons();
+  ensureScreenShareButton();
   bindWaStatusEvents();
 
   if (navigator.serviceWorker) {
@@ -4027,7 +4353,6 @@ function bindEvents() {
       if (msg.type !== 'NOTIFICATION_ACTION') return;
       const { action, replyText, data } = msg;
       if (action === 'reply' && replyText && data?.senderId) {
-        // Kirim balasan langsung di latar belakang TANPA membuka layar chat!
         try {
           const { data: convId } = await supabase.rpc('get_or_create_conversation', { other_user: data.senderId });
           if (convId) {
@@ -4109,10 +4434,17 @@ function bindEvents() {
   $('message-input').addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit(); }
   });
+  // Cegah tombol kirim mencuri fokus sehingga keyboard HP tetap berdiri
+  $('composer').querySelector('button[type="submit"]')?.addEventListener('pointerdown', e => {
+    e.preventDefault();
+  });
   $('composer').addEventListener('submit', async e => {
     e.preventDefault();
     const body = $('message-input').value.trim();
-    if (!body) return;
+    if (!body) {
+      $('message-input').focus({ preventScroll: true });
+      return;
+    }
     try { await sendMessage({ body, kind:'text', reply_to:replyTarget?.id || null }); }
     catch (error) { toast(error.message, 'error'); }
   });

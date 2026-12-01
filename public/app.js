@@ -104,27 +104,48 @@ const THEMES = [
 
 function parseStatusReply(body = '') {
   const str = String(body || '');
-  const withId = str.match(/^\[STATUS_REPLY:([a-zA-Z0-9-]+)\|([^\]]*)\]\n([\s\S]*)$/);
-  if (withId) {
-    return { statusId: withId[1], snippet: withId[2] || 'Status', text: withId[3] };
+  // Format terbaru: [STATUS_REPLY:<statusId>|<statusIndex>|<snippet>]\n<pesan>
+  const withIdAndIdx = str.match(/^\[STATUS_REPLY:([^|\]]*)\|(\d+)\|([^\]]*)\]\n([\s\S]*)$/);
+  if (withIdAndIdx) {
+    return {
+      statusId: withIdAndIdx[1].trim(),
+      statusIndex: Number(withIdAndIdx[2]),
+      snippet: withIdAndIdx[3] || 'Status',
+      text: withIdAndIdx[4]
+    };
   }
+  // Format sebelumnya: [STATUS_REPLY:<statusId>|<snippet>]\n<pesan>
+  const withId = str.match(/^\[STATUS_REPLY:([^|\]]+)\|([^\]]*)\]\n([\s\S]*)$/);
+  if (withId) {
+    return { statusId: withId[1].trim(), statusIndex: -1, snippet: withId[2] || 'Status', text: withId[3] };
+  }
+  // Format lama: [STATUS_REPLY:<snippet>]\n<pesan>
   const legacy = str.match(/^\[STATUS_REPLY:([^\]]+)\]\n([\s\S]*)$/);
   if (legacy) {
-    return { statusId: '', snippet: legacy[1], text: legacy[2] };
+    return { statusId: '', statusIndex: -1, snippet: legacy[1], text: legacy[2] };
   }
   return null;
 }
 
 /* ============================================================================
-   THEME, SCROLL & VIEWPORT FIX STYLES
+   THEME, MOBILE FIT (ANTI-OVERFLOW) & VIEWPORT FIX STYLES
    ============================================================================ */
 function ensureResponsiveThemeStyles() {
   if (document.getElementById('putxz-theme-viewport-fix')) return;
   const style = document.createElement('style');
   style.id = 'putxz-theme-viewport-fix';
   style.textContent = `
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
     html, body {
+      width: 100%;
+      max-width: 100vw;
+      overflow-x: hidden !important;
       overscroll-behavior-y: none;
+      margin: 0;
+      padding: 0;
     }
 
     .field-select,
@@ -139,7 +160,7 @@ function ensureResponsiveThemeStyles() {
       font-family: inherit !important;
       font-size: 0.94rem !important;
       width: 100%;
-      box-sizing: border-box;
+      max-width: 100%;
     }
     .field-select option {
       background-color: var(--surface, #1c1a24);
@@ -150,8 +171,11 @@ function ensureResponsiveThemeStyles() {
       display: flex;
       flex-direction: column;
       gap: 8px;
-      max-height: 250px;
+      max-height: 260px;
       overflow-y: auto;
+      overflow-x: hidden;
+      width: 100%;
+      max-width: 100%;
       padding: 8px;
       border-radius: var(--radius, 14px);
       background: var(--surface-2, rgba(128,128,128,0.1));
@@ -164,6 +188,8 @@ function ensureResponsiveThemeStyles() {
       justify-content: space-between;
       gap: 10px;
       width: 100%;
+      max-width: 100%;
+      min-width: 0;
       text-align: left;
       padding: 10px 12px;
       border-radius: calc(var(--radius, 14px) - 2px);
@@ -188,6 +214,7 @@ function ensureResponsiveThemeStyles() {
       display: flex;
       flex-direction: column;
       min-width: 0;
+      flex: 1;
     }
     .owner-account-meta strong {
       font-size: 0.92rem;
@@ -236,6 +263,8 @@ function ensureResponsiveThemeStyles() {
       justify-content: space-between;
       gap: 10px;
       width: 100%;
+      max-width: 100%;
+      min-width: 0;
       text-align: left;
       padding: 11px 14px;
       border-radius: var(--radius, 14px);
@@ -247,22 +276,28 @@ function ensureResponsiveThemeStyles() {
 
     #app-shell {
       position: fixed !important;
-      inset: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      width: 100% !important;
+      max-width: 100vw !important;
       top: var(--vvt, 0px) !important;
       height: var(--vvh, 100dvh) !important;
       max-height: var(--vvh, 100dvh) !important;
       display: flex !important;
       flex-direction: column !important;
       overflow: hidden !important;
-      box-sizing: border-box !important;
     }
     #app-shell .topbar {
+      width: 100% !important;
+      max-width: 100% !important;
       padding-top: max(10px, env(safe-area-inset-top, 10px));
       flex-shrink: 0 !important;
     }
     #app-shell > main,
     #app-shell .views,
     #app-shell .app-main {
+      width: 100% !important;
+      max-width: 100% !important;
       flex: 1 1 auto !important;
       min-height: 0 !important;
       display: flex !important;
@@ -270,31 +305,83 @@ function ensureResponsiveThemeStyles() {
       overflow: hidden !important;
     }
     #app-shell .view {
+      width: 100% !important;
+      max-width: 100% !important;
       flex: 1 1 auto !important;
       min-height: 0 !important;
       overflow-y: auto !important;
       overflow-x: hidden !important;
       -webkit-overflow-scrolling: touch;
       overscroll-behavior-y: contain;
-      padding-bottom: 32px !important;
+      padding-left: 14px !important;
+      padding-right: 14px !important;
+      padding-bottom: 34px !important;
     }
     #app-shell .bottom-nav {
+      width: 100% !important;
+      max-width: 100% !important;
       padding-bottom: max(8px, env(safe-area-inset-bottom, 8px));
       flex-shrink: 0 !important;
       z-index: 15;
+    }
+
+    /* Fix layar pengaturan & kartu tema agar pas lebar layar HP */
+    #settings-content {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+    }
+    .settings-card {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      overflow: hidden;
+    }
+    .settings-row {
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      gap: 10px;
+    }
+    .settings-row > div {
+      min-width: 0;
+      flex: 1;
+    }
+    .theme-grid {
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 10px !important;
+      width: 100% !important;
+      max-width: 100% !important;
+    }
+    .theme-choice {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      overflow: hidden !important;
+      word-break: break-word !important;
+      padding: 12px !important;
+    }
+    .theme-choice strong,
+    .theme-choice small {
+      display: block;
+      width: 100%;
+      overflow-wrap: break-word;
+      word-break: break-word;
     }
 
     #chat-screen {
       position: fixed !important;
       left: 0 !important;
       right: 0 !important;
+      width: 100% !important;
+      max-width: 100vw !important;
       top: var(--vvt, 0px) !important;
       height: var(--vvh, 100dvh) !important;
       max-height: var(--vvh, 100dvh) !important;
       display: flex !important;
       flex-direction: column !important;
       overflow: hidden !important;
-      box-sizing: border-box !important;
       padding: 0 !important;
     }
     #chat-screen.hidden,
@@ -302,18 +389,24 @@ function ensureResponsiveThemeStyles() {
       display: none !important;
     }
     #chat-screen .chat-header {
+      width: 100% !important;
+      max-width: 100% !important;
       flex-shrink: 0 !important;
       padding-top: max(10px, env(safe-area-inset-top, 10px)) !important;
       z-index: 12;
     }
     #chat-screen #in-chat-search-bar {
+      width: 100% !important;
       flex-shrink: 0 !important;
       z-index: 11;
     }
     #chat-screen #chat-message-list {
+      width: 100% !important;
+      max-width: 100% !important;
       flex: 1 1 auto !important;
       min-height: 0 !important;
       overflow-y: auto !important;
+      overflow-x: hidden !important;
       overflow-anchor: none !important;
       -webkit-overflow-scrolling: touch;
       overscroll-behavior-y: contain;
@@ -321,16 +414,21 @@ function ensureResponsiveThemeStyles() {
     }
     #chat-screen #reply-bar,
     #chat-screen #recording-bar {
+      width: 100% !important;
       flex-shrink: 0 !important;
     }
     #chat-screen .composer-wrap,
     #chat-screen #composer {
+      width: 100% !important;
+      max-width: 100% !important;
       flex-shrink: 0 !important;
       padding-bottom: max(10px, env(safe-area-inset-bottom, 10px)) !important;
       z-index: 12;
     }
 
     .sticker-drawer {
+      width: 100%;
+      max-width: 100%;
       flex-shrink: 0;
       height: min(40vh, 300px);
       display: flex;
@@ -551,7 +649,36 @@ function markStatusIdSeen(statusId) {
 }
 
 /* ============================================================================
-   DAFTAR SUARA KUSTOM (CHAT & PANGGILAN CALL/VIDEOCALL JADI SATU)
+   HELPER PRIVASI ONLINE & TERAKHIR DILIHAT ALA WHATSAPP
+   ============================================================================ */
+function canSharePresenceWith(targetUserId, type = 'online') {
+  const prefs = getLocalPrefs();
+  const modeKey = type === 'online' ? 'onlinePrivacyMode' : 'lastSeenPrivacyMode';
+  const excKey = type === 'online' ? 'onlineExcluded' : 'lastSeenExcluded';
+  const incKey = type === 'online' ? 'onlineIncluded' : 'lastSeenIncluded';
+
+  const defaultMode = (type === 'online' ? profile?.show_online : profile?.show_last_seen) === false ? 'nobody' : 'all';
+  const mode = prefs[modeKey] || defaultMode;
+
+  if (mode === 'nobody') return false;
+  if (mode === 'except') return !(prefs[excKey] || []).includes(targetUserId);
+  if (mode === 'only') return (prefs[incKey] || []).includes(targetUserId);
+  return true;
+}
+
+function formatFriendPresenceText(friend) {
+  if (!friend) return '';
+  if (blockedIds.has(friend.id)) return 'Diblokir';
+  const allowOnline = canSharePresenceWith(friend.id, 'online');
+  const allowLastSeen = canSharePresenceWith(friend.id, 'lastSeen');
+
+  if (friend.is_online && allowOnline) return 'Online';
+  if (!allowLastSeen) return '';
+  return lastSeenLabel(friend.last_seen_at);
+}
+
+/* ============================================================================
+   DAFTAR SUARA KUSTOM
    ============================================================================ */
 function getSoundLibrary(type) {
   const normalized = type === 'videocall' ? 'call' : type;
@@ -978,7 +1105,6 @@ function setupViewportSync() {
       document.documentElement.style.setProperty('--vvh', `${window.innerHeight}px`);
       document.documentElement.style.setProperty('--vvt', '0px');
     }
-    // Hanya geser ke bawah jika keyboard baru terbuka saat user memang berada di bawah
     if (kb > prevKb && currentChat && !$('chat-screen').classList.contains('hidden')) {
       const list = $('chat-message-list');
       if (list && (list.scrollHeight - list.scrollTop - list.clientHeight) < 160) {
@@ -1246,12 +1372,23 @@ function subscribeFriendsAndCalls() {
 
 async function writePresence(isActive) {
   if (!me || !supabase) return;
+  const prefs = getLocalPrefs();
+  const onlineMode = prefs.onlinePrivacyMode || (profile?.show_online === false ? 'nobody' : 'all');
+  const lastSeenMode = prefs.lastSeenPrivacyMode || (profile?.show_last_seen === false ? 'nobody' : 'all');
+
   const now = new Date();
   const nowIso = now.toISOString();
-  const onlineUntil = isActive ? new Date(now.getTime() + 65000).toISOString() : nowIso;
-  const { error } = await supabase.from('profiles').update({ last_seen_at: nowIso, online_until: onlineUntil }).eq('id', me.id);
+  const allowActiveOnline = isActive && onlineMode !== 'nobody';
+  const onlineUntil = allowActiveOnline ? new Date(now.getTime() + 65000).toISOString() : nowIso;
+
+  const patch = { online_until: onlineUntil };
+  if (lastSeenMode !== 'nobody') {
+    patch.last_seen_at = nowIso;
+  }
+  const { error } = await supabase.from('profiles').update(patch).eq('id', me.id);
   if (error) console.debug('Presence update:', error.message);
 }
+
 function startHeartbeat() {
   stopHeartbeat();
   const beat = async () => writePresence(document.visibilityState !== 'hidden');
@@ -1268,7 +1405,7 @@ function startHeartbeat() {
           toast('Akses chat berakhir karena kalian tidak lagi berteman.', 'error');
         } else {
           currentChat = fresh;
-          $('chat-presence').textContent = blockedIds.has(fresh.id) ? 'Diblokir' : (fresh.is_online ? 'Online' : lastSeenLabel(fresh.last_seen_at));
+          $('chat-presence').textContent = formatFriendPresenceText(fresh);
         }
       }
       if (activeView === 'chats') await renderChatList();
@@ -1291,7 +1428,7 @@ function stopHeartbeat() {
 }
 
 /* ============================================================================
-   DASHBOARD CHAT LIST (OTOMATIS KELUAR DARI ARSIP JIKA KOSONG)
+   DASHBOARD CHAT LIST
    ============================================================================ */
 async function renderChatList() {
   const list = $('chat-list');
@@ -1371,8 +1508,9 @@ async function renderChatList() {
     const preview = blockedIds.has(friend.id) ? 'Pengguna diblokir' : (last ? formatPreview(last) : 'Mulai percakapan');
     const isPinned = Boolean(pinnedMap[friend.id]);
     const isMuted = Boolean(mutedMap[friend.id]);
+    const showGreenDot = friend.is_online && !blockedIds.has(friend.id) && canSharePresenceWith(friend.id, 'online');
     return `<button class="chat-row" data-friend-id="${friend.id}">
-      ${avatarMarkup(friend)}${friend.is_online && !blockedIds.has(friend.id) ? '<span class="online-dot"></span>' : ''}
+      ${avatarMarkup(friend)}${showGreenDot ? '<span class="online-dot"></span>' : ''}
       <span class="chat-info">
         <span class="chat-name-row">
           <strong>${escapeHtml(friend.display_name)} ${isPinned ? '<span class="chat-badge">PIN</span>' : ''} ${isMuted ? '<span class="chat-badge">MUTE</span>' : ''}</strong>
@@ -1465,7 +1603,7 @@ function openChatRowMenu(friendId) {
 /* ============================================================================
    JUMP KE PESAN / BUKA STATUS YANG DI-REPLY
    ============================================================================ */
-function jumpToMessage(targetMessageId, statusOwnerId = null, statusId = '', statusSnippet = '') {
+function jumpToMessage(targetMessageId, statusOwnerId = null, statusId = '', statusIndex = -1, statusSnippet = '') {
   if (targetMessageId) {
     const row = document.querySelector(`.message-row[data-message-id="${targetMessageId}"]`);
     if (row) {
@@ -1481,14 +1619,14 @@ function jumpToMessage(targetMessageId, statusOwnerId = null, statusId = '', sta
   }
   const ownerId = statusOwnerId || currentChat?.id;
   if (ownerId) {
-    openUserStatuses(ownerId, statusId, statusSnippet).catch(() => {
+    openUserStatuses(ownerId, statusId, statusIndex, statusSnippet).catch(() => {
       toast('Status sudah berakhir atau dihapus.');
     });
   }
 }
 
 /* ============================================================================
-   RUANG CHAT + PISAH TOMBOL GALERI & FILE + ANTI-JUMP SCROLL
+   RUANG CHAT + PISAH TOMBOL GALERI & FILE
    ============================================================================ */
 function setupSplitAttachButtons() {
   const attachBtn = $('attach-button');
@@ -1577,7 +1715,7 @@ async function openChat(friendId) {
     $('chat-avatar').innerHTML = avatarMarkup(friend).replace(/^<span class="avatar">|<\/span>$/g, '');
     $('chat-avatar').className = 'avatar';
     $('chat-name').textContent = friend.display_name;
-    $('chat-presence').textContent = blockedIds.has(friend.id) ? 'Diblokir' : (friend.is_online ? 'Online' : lastSeenLabel(friend.last_seen_at));
+    $('chat-presence').textContent = formatFriendPresenceText(friend);
     $('reply-bar').classList.add('hidden');
     $('message-input').value = '';
     await renderMessages(true, false);
@@ -1690,7 +1828,6 @@ async function renderMessagesImpl(scrollToBottom = true, preservePosition = fals
 
   if (currentConversationId !== prevConvId || !currentChat) return;
 
-  // Cek apakah ada perubahan nyata sebelum mengganti DOM agar tidak memicu lompatan scroll sia-sia
   const nextSignature = JSON.stringify({
     q: inChatSearchQuery,
     msgs: filtered.map(m => [m.id, m._pending ? 1 : 0, m.body, m.caption, m.viewed_once_at, m.edited_at, m.read_at, m.deleted_at]),
@@ -1721,7 +1858,6 @@ async function renderMessagesImpl(scrollToBottom = true, preservePosition = fals
 
   if (currentConversationId !== prevConvId || !currentChat) return;
 
-  // Kunci offset scroll persis SEBELUM DOM diganti
   const prevLastServerId = currentMessages.filter(m => !m._pending).slice(-1)[0]?.id || '';
   const nextLastServerId = filtered.filter(m => !m._pending).slice(-1)[0]?.id || '';
   const hasNewIncomingMessage = Boolean(nextLastServerId && nextLastServerId !== prevLastServerId);
@@ -1774,9 +1910,8 @@ async function renderMessagesImpl(scrollToBottom = true, preservePosition = fals
     if (msg.kind === 'text') {
       const parsedStatus = parseStatusReply(msg.body);
       if (parsedStatus) {
-        // Pemilik status adalah pengirim status yang dibalas (lawan chat jika saya yang membalas, atau saya jika teman membalas status saya)
         const targetOwnerId = mine ? currentChat.id : me.id;
-        body = `<div class="message-status-quote" style="cursor:pointer" data-jump-status-owner="${escapeHtml(targetOwnerId)}" data-jump-status-id="${escapeHtml(parsedStatus.statusId)}" data-jump-status-snippet="${escapeHtml(parsedStatus.snippet)}"><strong>Balasan Status · Lihat Status</strong><span>${escapeHtml(parsedStatus.snippet)}</span></div><div class="message-body">${escapeHtml(parsedStatus.text)}</div>`;
+        body = `<div class="message-status-quote" style="cursor:pointer" data-jump-status-owner="${escapeHtml(targetOwnerId)}" data-jump-status-id="${escapeHtml(parsedStatus.statusId)}" data-jump-status-idx="${parsedStatus.statusIndex}" data-jump-status-snippet="${escapeHtml(parsedStatus.snippet)}"><strong>Balasan Status · Lihat Status</strong><span>${escapeHtml(parsedStatus.snippet)}</span></div><div class="message-body">${escapeHtml(parsedStatus.text)}</div>`;
       } else {
         body = `<div class="message-body">${escapeHtml(msg.body)}</div>`;
       }
@@ -1816,7 +1951,14 @@ async function renderMessagesImpl(scrollToBottom = true, preservePosition = fals
   node.querySelectorAll('[data-jump-status-owner]').forEach(el => {
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      jumpToMessage(null, el.dataset.jumpStatusOwner, el.dataset.jumpStatusId, el.dataset.jumpStatusSnippet);
+      const idx = Number(el.dataset.jumpStatusIdx);
+      jumpToMessage(
+        null,
+        el.dataset.jumpStatusOwner,
+        el.dataset.jumpStatusId || '',
+        Number.isFinite(idx) ? idx : -1,
+        el.dataset.jumpStatusSnippet || ''
+      );
     });
   });
 
@@ -1853,7 +1995,6 @@ async function renderMessagesImpl(scrollToBottom = true, preservePosition = fals
     node.scrollTop = Math.max(0, node.scrollHeight - node.clientHeight - distanceFromBottom);
   }
 
-  // Kunci posisi scroll ketika gambar/stiker selesai ter-decode
   node.querySelectorAll('img, video').forEach(mediaEl => {
     const syncAfterLoad = () => {
       if (shouldStickBottom) {
@@ -1871,7 +2012,7 @@ async function renderMessagesImpl(scrollToBottom = true, preservePosition = fals
 }
 
 /* ============================================================================
-   LIGHTBOX & PROTEKSI VIEW ONCE (DENGAN CAPTION YANG DIKIRIM)
+   LIGHTBOX & PROTEKSI VIEW ONCE
    ============================================================================ */
 function isScreenSharingActive() {
   if (!activeCall) return false;
@@ -2019,7 +2160,6 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
     activeLightboxState = { isViewOnce: false };
   }
 
-  // Tampilkan caption baik untuk media biasa maupun media sekali lihat
   const cap = $('lightbox-caption');
   const captionText = String(msg.caption || '').trim();
   if (captionText) {
@@ -2074,7 +2214,7 @@ function setReply(messageId) {
 }
 
 /* ============================================================================
-   OPTIMISTIC SEND & ANTREAN PESAN SAAT JARINGAN LAG (IKON JAM -> CENTANG)
+   OPTIMISTIC SEND & ANTREAN PESAN
    ============================================================================ */
 async function flushPendingMessages() {
   if (pendingFlushRunning || !pendingMessages.length || !supabase) return;
@@ -2286,7 +2426,7 @@ async function toggleBlockUser(userId, displayName) {
     toast(`${displayName} telah diblokir.`);
   }
   if (currentChat?.id === userId) {
-    $('chat-presence').textContent = blockedIds.has(userId) ? 'Diblokir' : (currentChat.is_online ? 'Online' : lastSeenLabel(currentChat.last_seen_at));
+    $('chat-presence').textContent = formatFriendPresenceText(currentChat);
   }
   renderChatList();
 }
@@ -2326,7 +2466,7 @@ async function showPublicProfile(person) {
     `;
   }
   const presence = person.friend_state === 'friend'
-    ? (isBlocked ? 'Pengguna diblokir' : (person.is_online ? 'Online' : lastSeenLabel(person.last_seen_at)))
+    ? (formatFriendPresenceText(person) || 'Status aktivitas disembunyikan')
     : 'Status aktivitas hanya terlihat oleh teman';
 
   openModal('Profil', `
@@ -2435,7 +2575,7 @@ async function showFriendRequests() {
 }
 
 /* ============================================================================
-   STATUS (SW) + BUKA SLIDE STATUS YANG DIBALAS SECARA AKURAT
+   STATUS (SW) — BUKA SLIDE STATUS KE-2 / KE-N SECARA TEPAT
    ============================================================================ */
 async function refreshStoriesStrip() {
   const cutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
@@ -2570,7 +2710,7 @@ async function createStatus() {
   });
 }
 
-async function openUserStatuses(userId, targetStatusId = '', targetSnippet = '') {
+async function openUserStatuses(userId, targetStatusId = '', targetStatusIndex = -1, targetSnippet = '') {
   const cutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await supabase
     .from('status_updates')
@@ -2585,20 +2725,29 @@ async function openUserStatuses(userId, targetStatusId = '', targetSnippet = '')
   const person = userId === me.id ? profile : friends.find(f => f.id === userId);
   if (!person) return;
 
+  const cleanTargetId = String(targetStatusId || '').trim();
+  const hasExplicitTarget = Boolean(cleanTargetId) || targetStatusIndex >= 0 || Boolean(targetSnippet);
   let startIdx = 0;
-  if (targetStatusId) {
-    const exactIdx = data.findIndex(item => String(item.id) === String(targetStatusId));
-    if (exactIdx >= 0) startIdx = exactIdx;
+
+  if (cleanTargetId) {
+    const exactIdx = data.findIndex(item => String(item.id).trim() === cleanTargetId);
+    if (exactIdx >= 0) {
+      startIdx = exactIdx;
+    } else if (targetStatusIndex >= 0 && targetStatusIndex < data.length) {
+      startIdx = targetStatusIndex;
+    }
+  } else if (targetStatusIndex >= 0 && targetStatusIndex < data.length) {
+    startIdx = targetStatusIndex;
   } else if (targetSnippet) {
     const cleanSnip = targetSnippet.trim().toLowerCase();
     for (let i = data.length - 1; i >= 0; i--) {
       const label = (data[i].body || (data[i].kind === 'video' ? 'Video Status' : 'Foto Status')).trim().toLowerCase();
-      if (label.startsWith(cleanSnip) || cleanSnip.startsWith(label)) {
+      if (label === cleanSnip || label.startsWith(cleanSnip) || cleanSnip.startsWith(label)) {
         startIdx = i;
         break;
       }
     }
-  } else if (userId !== me.id) {
+  } else if (!hasExplicitTarget && userId !== me.id) {
     const seenSet = getSeenStatusIds();
     const firstUnseen = data.findIndex(item => !seenSet.has(item.id));
     startIdx = firstUnseen >= 0 ? firstUnseen : 0;
@@ -2682,11 +2831,12 @@ function closeStatusViewersSheet() {
 async function openWaStatusViewer(person, statuses, startIndex = 0) {
   closeWaStatusViewer();
   const isOwn = person.id === me.id;
+  const safeStart = Math.max(0, Math.min(startIndex, statuses.length - 1));
 
   statusViewerState = {
     person,
     statuses,
-    index: startIndex,
+    index: safeStart,
     isOwn,
     paused: false,
     elapsed: 0,
@@ -2711,7 +2861,7 @@ async function openWaStatusViewer(person, statuses, startIndex = 0) {
 
   $('status-viewer-overlay').classList.remove('hidden');
   history.pushState({ screen: 'status' }, '');
-  await renderWaStatusSlide(startIndex);
+  await renderWaStatusSlide(safeStart);
 }
 
 async function renderWaStatusSlide(idx) {
@@ -2912,13 +3062,14 @@ function bindWaStatusEvents() {
     const text = $('wa-status-reply-input').value.trim();
     if (!text) return;
     const targetPerson = statusViewerState.person;
-    const targetStatus = statusViewerState.statuses[statusViewerState.index];
+    const targetIdx = statusViewerState.index;
+    const targetStatus = statusViewerState.statuses[targetIdx];
     const sendBtn = $('wa-status-reply-send');
     sendBtn.disabled = true;
 
     try {
       const statusSnippet = (targetStatus.body || (targetStatus.kind === 'video' ? 'Video Status' : 'Foto Status')).replace(/[\[\]|\n\r]/g, ' ').slice(0, 70);
-      const formattedBody = `[STATUS_REPLY:${targetStatus.id}|${statusSnippet}]\n${text}`;
+      const formattedBody = `[STATUS_REPLY:${String(targetStatus.id).trim()}|${targetIdx}|${statusSnippet}]\n${text}`;
       closeWaStatusViewer();
       await openChat(targetPerson.id);
       await sendMessage({ body: formattedBody, kind: 'text' });
@@ -2932,7 +3083,7 @@ function bindWaStatusEvents() {
 }
 
 /* ============================================================================
-   RIWAYAT CALL + TEKAN & PILIH BANYAK UNTUK HAPUS
+   RIWAYAT CALL
    ============================================================================ */
 function exitCallSelectMode() {
   callSelectMode = false;
@@ -3021,7 +3172,7 @@ async function loadCallHistory() {
 }
 
 /* ============================================================================
-   STIKER ALA TELEGRAM (KEYBOARD TETAP TERBUKA SAAT KIRIM STIKER)
+   STIKER ALA TELEGRAM
    ============================================================================ */
 async function loadStickers() {
   const { data: packs } = await supabase.from('sticker_packs').select('id,title,source,owner_id,created_at').order('created_at', { ascending: false });
@@ -3173,7 +3324,6 @@ function openStickerPicker() {
   });
 
   drawer.querySelectorAll('[data-send-sticker]').forEach(btn => {
-    // Tahan fokus keyboard agar tidak turun saat tap stiker
     btn.addEventListener('pointerdown', (e) => e.preventDefault());
     btn.addEventListener('click', async () => {
       const item = stickerItems.find(s => s.id === btn.dataset.sendSticker);
@@ -3273,7 +3423,7 @@ async function importTelegramStickers() {
 }
 
 /* ============================================================================
-   PENGATURAN: POPUP DAFTAR SUARA (CHAT & PANGGILAN CALL/VIDCALL JADI SATU)
+   PENGATURAN: PRIVASI ONLINE & TERAKHIR DILIHAT ALA WHATSAPP (TERPISAH) + SUARA
    ============================================================================ */
 function openSoundPickerModal(type) {
   const normalized = type === 'videocall' ? 'call' : type;
@@ -3362,48 +3512,156 @@ async function importCustomSoundFile(type, file, onDone = null) {
   reader.readAsDataURL(file);
 }
 
-function renderStatusAudienceBrowser() {
-  const container = $('status-audience-browser');
-  if (!container) return;
+function getPrivacySummaryLabel(category) {
   const prefs = getLocalPrefs();
-  const mode = prefs.statusPrivacyMode || 'all';
+  const modeKey = category === 'online' ? 'onlinePrivacyMode' : category === 'lastSeen' ? 'lastSeenPrivacyMode' : 'statusPrivacyMode';
+  const excKey = category === 'online' ? 'onlineExcluded' : category === 'lastSeen' ? 'lastSeenExcluded' : 'statusExcluded';
+  const incKey = category === 'online' ? 'onlineIncluded' : category === 'lastSeen' ? 'lastSeenIncluded' : 'statusIncluded';
+
+  const defaultMode = category === 'online'
+    ? (profile?.show_online === false ? 'nobody' : 'all')
+    : category === 'lastSeen'
+      ? (profile?.show_last_seen === false ? 'nobody' : 'all')
+      : (profile?.show_status_to_friends === false ? 'nobody' : 'all');
+
+  const mode = prefs[modeKey] || defaultMode;
+  if (mode === 'nobody') return 'Tidak ada';
+  if (mode === 'except') return `Teman saya kecuali (${(prefs[excKey] || []).length})`;
+  if (mode === 'only') return `Hanya bagikan dengan (${(prefs[incKey] || []).length})`;
+  return 'Semua teman saya';
+}
+
+function openWaPrivacyCategoryModal(category) {
+  const titles = {
+    online: 'Siapa yang dapat melihat saat saya Online',
+    lastSeen: 'Siapa yang dapat melihat Terakhir Dilihat',
+    status: 'Siapa yang dapat melihat Status saya'
+  };
+  const modeKey = category === 'online' ? 'onlinePrivacyMode' : category === 'lastSeen' ? 'lastSeenPrivacyMode' : 'statusPrivacyMode';
+  const excKey = category === 'online' ? 'onlineExcluded' : category === 'lastSeen' ? 'lastSeenExcluded' : 'statusExcluded';
+  const incKey = category === 'online' ? 'onlineIncluded' : category === 'lastSeen' ? 'lastSeenIncluded' : 'statusIncluded';
+
+  const prefs = getLocalPrefs();
+  const defaultMode = category === 'online'
+    ? (profile?.show_online === false ? 'nobody' : 'all')
+    : category === 'lastSeen'
+      ? (profile?.show_last_seen === false ? 'nobody' : 'all')
+      : (profile?.show_status_to_friends === false ? 'nobody' : 'all');
+  const currentMode = prefs[modeKey] || defaultMode;
 
   const options = [
-    { id: 'all', title: 'Semua teman saya', sub: 'Semua teman dapat melihat status 24 jam' },
-    { id: 'except', title: 'Teman saya kecuali…', sub: `Sembunyikan dari ${(prefs.statusExcluded || []).length} teman terpilih` },
-    { id: 'only', title: 'Hanya bagikan dengan…', sub: `Hanya terlihat oleh ${(prefs.statusIncluded || []).length} teman terpilih` }
+    { id: 'all', title: 'Semua teman saya', sub: 'Terlihat oleh seluruh daftar teman', icon: '👥' },
+    { id: 'except', title: 'Teman saya kecuali…', sub: `Sembunyikan dari ${(prefs[excKey] || []).length} teman`, icon: '🚫' },
+    { id: 'only', title: 'Hanya bagikan dengan…', sub: `Khusus ${(prefs[incKey] || []).length} teman terpilih`, icon: '✓' },
+    { id: 'nobody', title: 'Tidak ada', sub: 'Sembunyikan dari semua orang', icon: '🔒' }
   ];
 
-  container.innerHTML = options.map(opt => {
-    const isSelected = mode === opt.id;
-    return `
-      <button type="button" class="owner-account-item ${isSelected ? 'selected' : ''}" data-pick-audience="${opt.id}">
-        <span class="owner-account-left">
-          <span class="sound-icon-chip">${opt.id === 'all' ? '👥' : opt.id === 'except' ? '🚫' : '✓'}</span>
-          <span class="owner-account-meta">
-            <strong>${escapeHtml(opt.title)}</strong>
-            <small>${escapeHtml(opt.sub)}</small>
-          </span>
-        </span>
-        <span class="owner-account-badge">${isSelected ? 'Terpilih ✓' : 'Pilih'}</span>
-      </button>
-    `;
-  }).join('');
+  openModal(titles[category], `
+    <div class="modal-form">
+      <div class="owner-account-browser" style="max-height:310px">
+        ${options.map(opt => {
+          const isSelected = currentMode === opt.id;
+          return `
+            <button type="button" class="owner-account-item ${isSelected ? 'selected' : ''}" data-wa-priv-opt="${opt.id}">
+              <span class="owner-account-left">
+                <span class="sound-icon-chip">${opt.icon}</span>
+                <span class="owner-account-meta">
+                  <strong>${escapeHtml(opt.title)}</strong>
+                  <small>${escapeHtml(opt.sub)}</small>
+                </span>
+              </span>
+              <span class="owner-account-badge">${isSelected ? 'Aktif ✓' : 'Pilih'}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn secondary" data-close-modal>Tutup</button>
+      </div>
+    </div>
+  `, { focus: false });
 
-  container.querySelectorAll('[data-pick-audience]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const pickedMode = btn.dataset.pickAudience;
-      saveLocalPrefs({ statusPrivacyMode: pickedMode });
-      renderStatusAudienceBrowser();
-      const pickBtnWrap = $('status-audience-pick-wrap');
-      if (pickBtnWrap) {
-        pickBtnWrap.innerHTML = pickedMode === 'all'
-          ? ''
-          : `<button type="button" id="pick-status-friends" class="btn secondary small">Pilih daftar teman (${pickedMode === 'except' ? (getLocalPrefs().statusExcluded || []).length + ' dikecualikan' : (getLocalPrefs().statusIncluded || []).length + ' dipilih'})</button>`;
-        $('pick-status-friends')?.addEventListener('click', openStatusAudiencePicker);
+  $('modal-card').querySelectorAll('[data-wa-priv-opt]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const picked = btn.dataset.waPrivOpt;
+      saveLocalPrefs({ [modeKey]: picked });
+
+      if (picked === 'except' || picked === 'only') {
+        closeModal();
+        openWaPrivacyFriendPicker(category, picked);
+        return;
       }
+
+      await syncPrivacyFlagsToDb();
+      closeModal();
+      renderSettings();
+      toast('Pengaturan privasi diperbarui.', 'success');
     });
   });
+}
+
+function openWaPrivacyFriendPicker(category, mode) {
+  const excKey = category === 'online' ? 'onlineExcluded' : category === 'lastSeen' ? 'lastSeenExcluded' : 'statusExcluded';
+  const incKey = category === 'online' ? 'onlineIncluded' : category === 'lastSeen' ? 'lastSeenIncluded' : 'statusIncluded';
+  const prefs = getLocalPrefs();
+  const currentSet = new Set(mode === 'except' ? (prefs[excKey] || []) : (prefs[incKey] || []));
+
+  const label = mode === 'except' ? 'Sembunyikan dari teman…' : 'Hanya bagikan dengan teman…';
+
+  openModal(label, `
+    <div class="modal-form">
+      <div class="owner-account-browser" style="max-height:310px">
+        ${friends.length ? friends.map(f => `
+          <label class="settings-row" style="cursor:pointer;padding:8px 6px">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0">
+              ${avatarMarkup(f)}
+              <div style="min-width:0">
+                <strong style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(f.display_name)}</strong>
+                <small>@${escapeHtml(f.username)}</small>
+              </div>
+            </div>
+            <input type="checkbox" class="switch" data-priv-friend="${f.id}" ${currentSet.has(f.id) ? 'checked' : ''}>
+          </label>
+        `).join('') : '<p class="modal-help">Belum ada teman.</p>'}
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn secondary" data-close-modal>Batal</button>
+        <button type="button" id="save-wa-priv-friends" class="btn primary">Simpan</button>
+      </div>
+    </div>
+  `, { focus: false });
+
+  $('save-wa-priv-friends').addEventListener('click', async () => {
+    const picked = [];
+    $('modal-card').querySelectorAll('[data-priv-friend]:checked').forEach(cb => picked.push(cb.dataset.privFriend));
+    if (mode === 'except') saveLocalPrefs({ [excKey]: picked });
+    else saveLocalPrefs({ [incKey]: picked });
+    await syncPrivacyFlagsToDb();
+    closeModal();
+    renderSettings();
+    toast('Daftar privasi teman disimpan.', 'success');
+  });
+}
+
+async function syncPrivacyFlagsToDb() {
+  const prefs = getLocalPrefs();
+  const onlineMode = prefs.onlinePrivacyMode || 'all';
+  const lastSeenMode = prefs.lastSeenPrivacyMode || 'all';
+  const statusMode = prefs.statusPrivacyMode || 'all';
+
+  const values = {
+    show_online: onlineMode !== 'nobody',
+    show_last_seen: lastSeenMode !== 'nobody',
+    show_status_to_friends: statusMode !== 'nobody'
+  };
+  const { error } = await supabase.from('profiles').update(values).eq('id', me.id);
+  if (!error) {
+    profile = { ...profile, ...values };
+  }
+  await writePresence(document.visibilityState !== 'hidden');
+  await refreshFriends();
+  await renderChatList();
+  await refreshStoriesStrip();
 }
 
 function renderOwnerAccountBrowser(filterText = '') {
@@ -3525,7 +3783,6 @@ function renderSettings() {
   const currentTheme = document.body.dataset.theme || 'liquid-glass';
   const dark = document.body.dataset.mode === 'dark';
   const prefs = getLocalPrefs();
-  const statusPrivacyMode = prefs.statusPrivacyMode || 'all';
   const activeChatSound = getActiveCustomSound('chat');
   const activeCallSound = getActiveCustomSound('call');
 
@@ -3540,6 +3797,46 @@ function renderSettings() {
         <button id="save-profile" class="btn primary small">Simpan profil</button>
         ${profile.avatar_path ? '<button id="delete-avatar-button" class="btn danger small">Hapus foto profil</button>' : ''}
         <button id="logout-button" class="btn secondary small">Keluar</button>
+      </div>
+    </section>
+
+    <section class="settings-card">
+      <h3>Privasi Online, Terakhir Dilihat & Status</h3>
+      <p class="modal-help" style="margin-bottom:10px">Atur secara terpisah siapa saja yang dapat melihat status Online, Terakhir Dilihat, dan Status 24 jam kamu.</p>
+
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <button type="button" id="open-priv-online" class="sound-picker-trigger">
+          <span class="owner-account-left">
+            <span class="sound-icon-chip">🟢</span>
+            <span class="owner-account-meta">
+              <strong>Status Online</strong>
+              <small>${escapeHtml(getPrivacySummaryLabel('online'))}</small>
+            </span>
+          </span>
+          <span class="owner-account-badge">Atur ▾</span>
+        </button>
+
+        <button type="button" id="open-priv-lastseen" class="sound-picker-trigger">
+          <span class="owner-account-left">
+            <span class="sound-icon-chip">🕒</span>
+            <span class="owner-account-meta">
+              <strong>Terakhir Dilihat</strong>
+              <small>${escapeHtml(getPrivacySummaryLabel('lastSeen'))}</small>
+            </span>
+          </span>
+          <span class="owner-account-badge">Atur ▾</span>
+        </button>
+
+        <button type="button" id="open-priv-status" class="sound-picker-trigger">
+          <span class="owner-account-left">
+            <span class="sound-icon-chip">⭕</span>
+            <span class="owner-account-meta">
+              <strong>Status 24 Jam (SW)</strong>
+              <small>${escapeHtml(getPrivacySummaryLabel('status'))}</small>
+            </span>
+          </span>
+          <span class="owner-account-badge">Atur ▾</span>
+        </button>
       </div>
     </section>
 
@@ -3597,23 +3894,6 @@ function renderSettings() {
     </section>
 
     <section class="settings-card">
-      <h3>Privasi & Status</h3>
-      <div class="settings-row"><div><strong>Tampilkan status online</strong><small>Teman dapat melihat saat kamu aktif.</small></div><input id="privacy-online" class="switch" type="checkbox" ${profile.show_online ? 'checked' : ''}></div>
-      <div class="settings-row"><div><strong>Tampilkan terakhir dilihat</strong><small>Teman dapat melihat waktu terakhir aktif.</small></div><input id="privacy-lastseen" class="switch" type="checkbox" ${profile.show_last_seen ? 'checked' : ''}></div>
-      <div class="settings-row"><div><strong>Bagikan status ke teman</strong><small>Aktifkan visibilitas status 24 jam.</small></div><input id="privacy-status" class="switch" type="checkbox" ${profile.show_status_to_friends ? 'checked' : ''}></div>
-
-      <div style="margin-top:12px">
-        <p class="modal-help" style="margin-bottom:8px"><strong>Siapa yang dapat melihat status saya</strong></p>
-        <div id="status-audience-browser" class="owner-account-browser"></div>
-      </div>
-
-      <div id="status-audience-pick-wrap" style="margin-top:10px">
-        ${statusPrivacyMode !== 'all' ? `<button type="button" id="pick-status-friends" class="btn secondary small">Pilih daftar teman (${statusPrivacyMode === 'except' ? (prefs.statusExcluded || []).length + ' dikecualikan' : (prefs.statusIncluded || []).length + ' dipilih'})</button>` : ''}
-      </div>
-      <div style="margin-top:12px"><button id="save-privacy" class="btn primary small">Simpan privasi</button></div>
-    </section>
-
-    <section class="settings-card">
       <h3>Tampilan</h3>
       <div class="settings-row"><div><strong>Dark mode</strong><small>Ubah tampilan seluruh aplikasi.</small></div><input id="dark-mode-switch" class="switch" type="checkbox" ${dark ? 'checked' : ''}></div>
       <h3 style="margin-top:16px">Pilih gaya UI</h3>
@@ -3668,7 +3948,6 @@ function renderSettings() {
   $('settings-content').querySelectorAll('[data-theme-choice]').forEach(btn => btn.addEventListener('click', () => { setTheme(btn.dataset.themeChoice, document.body.dataset.mode); renderSettings(); toast(`Tema ${btn.dataset.themeChoice} diterapkan.`, 'success'); }));
   $('save-profile').addEventListener('click', saveProfile);
   $('delete-avatar-button')?.addEventListener('click', deleteMyAvatar);
-  $('save-privacy').addEventListener('click', savePrivacy);
   $('logout-button').addEventListener('click', logout);
   $('create-account-button')?.addEventListener('click', createAccount);
   $('owner-account-search')?.addEventListener('input', e => renderOwnerAccountBrowser(e.target.value));
@@ -3683,6 +3962,10 @@ function renderSettings() {
   if (profile.is_owner) loadOwnerAccountList();
   $('settings-sticker-create').addEventListener('click', makeSticker);
   $('settings-sticker-import').addEventListener('click', importTelegramStickers);
+
+  $('open-priv-online')?.addEventListener('click', () => openWaPrivacyCategoryModal('online'));
+  $('open-priv-lastseen')?.addEventListener('click', () => openWaPrivacyCategoryModal('lastSeen'));
+  $('open-priv-status')?.addEventListener('click', () => openWaPrivacyCategoryModal('status'));
 
   $('test-system-notif').addEventListener('click', async () => {
     await requestNotificationPermissionIfNeeded();
@@ -3725,40 +4008,6 @@ function renderSettings() {
     if (file) importCustomSoundFile('call', file);
     e.target.value = '';
   });
-
-  renderStatusAudienceBrowser();
-  $('pick-status-friends')?.addEventListener('click', openStatusAudiencePicker);
-}
-
-function openStatusAudiencePicker() {
-  const prefs = getLocalPrefs();
-  const mode = prefs.statusPrivacyMode || 'all';
-  const currentSet = new Set(mode === 'except' ? (prefs.statusExcluded || []) : (prefs.statusIncluded || []));
-
-  openModal(mode === 'except' ? 'Sembunyikan status dari…' : 'Bagikan status hanya dengan…', `
-    <div class="modal-form">
-      ${friends.length ? friends.map(f => `
-        <label class="settings-row" style="cursor:pointer">
-          <div><strong>${escapeHtml(f.display_name)}</strong><small>@${escapeHtml(f.username)}</small></div>
-          <input type="checkbox" class="switch" data-audience-friend="${f.id}" ${currentSet.has(f.id) ? 'checked' : ''}>
-        </label>
-      `).join('') : '<p class="modal-help">Belum ada teman.</p>'}
-      <div class="modal-actions">
-        <button type="button" class="btn secondary" data-close-modal>Batal</button>
-        <button type="button" id="save-audience-list" class="btn primary">Simpan</button>
-      </div>
-    </div>
-  `);
-
-  $('save-audience-list').addEventListener('click', () => {
-    const picked = [];
-    $('modal-card').querySelectorAll('[data-audience-friend]:checked').forEach(cb => picked.push(cb.dataset.audienceFriend));
-    if (mode === 'except') saveLocalPrefs({ statusExcluded: picked });
-    else saveLocalPrefs({ statusIncluded: picked });
-    closeModal();
-    renderSettings();
-    toast('Daftar privasi status diperbarui.', 'success');
-  });
 }
 
 async function deleteMyAvatar() {
@@ -3786,12 +4035,7 @@ async function saveProfile() {
     await loadMyProfile(); renderSettings(); toast('Profil diperbarui.', 'success');
   } catch (error) { toast(error.message, 'error'); }
 }
-async function savePrivacy() {
-  const values = { show_online: $('privacy-online').checked, show_last_seen: $('privacy-lastseen').checked, show_status_to_friends: $('privacy-status').checked };
-  const { error } = await supabase.from('profiles').update(values).eq('id', me.id);
-  if (error) return toast(error.message, 'error');
-  profile = { ...profile, ...values }; toast('Pengaturan privasi disimpan.', 'success'); await refreshFriends(); await renderChatList(); await refreshStoriesStrip();
-}
+
 async function createAccount(e) {
   const btn = e.currentTarget; setBusy(btn, true, 'Membuat akun…');
   try {

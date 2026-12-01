@@ -2,12 +2,12 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#f8f7fc">
   <meta name="description" content="Putxz Private — ruang pesan pribadi.">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=4.0.0">
+  <link rel="stylesheet" href="/styles.css?v=4.1.0">
   <title>Putxz Private</title>
 </head>
 <body data-theme="liquid-glass" data-mode="light">
@@ -79,15 +79,19 @@
       <button id="chat-back" class="icon-button back-button" aria-label="Kembali">‹</button>
       <span id="chat-avatar" class="avatar">U</span>
       <button id="chat-profile-button" class="chat-person"><strong id="chat-name">Teman</strong><small id="chat-presence">Offline</small></button>
-      <div class="chat-top-actions"><button id="voice-call-button" class="icon-button" aria-label="Voice call">☎</button><button id="video-call-button" class="icon-button" aria-label="Video call">▣</button><button id="chat-menu-button" class="icon-button" aria-label="Menu chat">•••</button></div>
+      <div class="chat-top-actions">
+        <button id="voice-call-button" class="icon-button" aria-label="Voice call">☎</button>
+        <button id="video-call-button" class="icon-button" aria-label="Video call">▣</button>
+        <button id="chat-menu-button" class="icon-button" aria-label="Menu chat">•••</button>
+      </div>
     </header>
     <div id="chat-message-list" class="chat-message-list"><div class="message-date-pill">Hari ini</div></div>
     <div id="typing-indicator" class="chat-typing hidden">sedang mengetik…</div>
     <div id="reply-bar" class="reply-bar hidden"><div><b>Membalas pesan</b><span id="reply-text"></span></div><button id="cancel-reply" aria-label="Batal membalas">×</button></div>
     <form id="composer" class="composer">
       <button type="button" id="attach-button" class="composer-icon" aria-label="Lampiran">＋</button>
-      <input id="media-input" type="file" accept="image/*,video/*" hidden>
-      <input id="file-input" type="file" accept="application/pdf,.doc,.docx,.txt,.zip,audio/*" hidden>
+      <input id="media-input" type="file" accept="image/*,video/*,.mp4,.mov,.mkv,.webm,.3gp" hidden>
+      <input id="file-input" type="file" accept="application/pdf,.doc,.docx,.txt,.zip,audio/*,.mp3,.m4a,.ogg,.wav,.webm" hidden>
       <button type="button" id="sticker-button" class="composer-icon" aria-label="Stiker">☺</button>
       <textarea id="message-input" rows="1" maxlength="4000" placeholder="Tulis pesan..." autocomplete="off"></textarea>
       <button type="button" id="record-button" class="composer-icon" aria-label="Voice note">♫</button>
@@ -95,17 +99,66 @@
     </form>
   </section>
 
-  <section id="modal-root" class="modal-root hidden"><div class="modal-backdrop" data-close-modal></div><div id="modal-card" class="modal-card" role="dialog" aria-modal="true"></div></section>
-  <section id="call-overlay" class="call-overlay hidden">
-    <div class="call-topline"><span class="live-indicator"></span><span id="call-status-text">Menghubungkan…</span><button id="minimize-call" class="icon-button">⌄</button></div>
-    <div class="call-person"><span id="call-avatar" class="avatar call-avatar">U</span><h2 id="call-name">Teman</h2><p id="call-timer">Memanggil…</p></div>
-    <div class="call-video-stage"><video id="remote-video" autoplay playsinline></video><video id="local-video" autoplay playsinline muted></video><audio id="remote-audio" autoplay></audio></div>
-    <div class="call-controls"><button id="mute-call" class="call-control">♬<small>Mute</small></button><button id="camera-call" class="call-control">▣<small>Kamera</small></button><button id="flip-camera" class="call-control">⟳<small>Balik</small></button><button id="end-call" class="call-control end-call">☎<small>Akhiri</small></button></div>
+  <section id="modal-root" class="modal-root hidden">
+    <div class="modal-backdrop" data-close-modal></div>
+    <div id="modal-card" class="modal-card" role="dialog" aria-modal="true"></div>
   </section>
-  <button id="restore-call" class="restore-call hidden">☎ Kembali ke panggilan</button>
-  <section id="incoming-call" class="incoming-call hidden"><div class="incoming-card"><span class="incoming-rings">☎</span><small class="eyebrow">PANGGILAN MASUK</small><h2 id="incoming-name">Panggilan masuk</h2><p id="incoming-kind">Voice call</p><div class="incoming-actions"><button id="decline-call" class="btn danger">Tolak</button><button id="accept-call" class="btn success">Angkat</button></div></div></section>
+
+  <section id="call-overlay" class="call-overlay hidden">
+    <div class="call-topline">
+      <span class="live-indicator"></span>
+      <span id="call-status-text">Menghubungkan…</span>
+      <button id="minimize-call" class="icon-button" title="Layar ngambang" aria-label="Layar ngambang">⌄</button>
+    </div>
+    <div class="call-person">
+      <span id="call-avatar" class="avatar call-avatar">U</span>
+      <h2 id="call-name">Teman</h2>
+      <p id="call-timer">Memanggil…</p>
+    </div>
+    <div class="call-video-stage">
+      <video id="remote-video" autoplay playsinline></video>
+      <video id="local-video" autoplay playsinline muted></video>
+      <audio id="remote-audio" autoplay></audio>
+    </div>
+    <div class="call-controls">
+      <button id="mute-call" class="call-control">♬<small>Mute</small></button>
+      <button id="camera-call" class="call-control">▣<small>Kamera</small></button>
+      <button id="flip-camera" class="call-control">⟳<small>Balik</small></button>
+      <button id="end-call" class="call-control end-call">☎<small>Akhiri</small></button>
+    </div>
+  </section>
+
+  <!-- Layar ngambang (Floating PiP in-app) saat keluar dari layar call -->
+  <div id="floating-call" class="floating-call hidden" role="region" aria-label="Panggilan mengambang">
+    <div id="floating-call-drag" class="floating-call-preview">
+      <video id="floating-video" autoplay playsinline muted></video>
+      <div id="floating-call-fallback" class="floating-call-avatar">
+        <span id="floating-avatar" class="avatar">U</span>
+        <strong id="floating-name">Teman</strong>
+        <small id="floating-timer">00:00</small>
+      </div>
+    </div>
+    <div class="floating-call-actions">
+      <button type="button" id="restore-call" class="floating-btn" title="Buka layar penuh" aria-label="Buka layar penuh">⤢</button>
+      <button type="button" id="floating-end-call" class="floating-btn danger" title="Akhiri panggilan" aria-label="Akhiri panggilan">☎</button>
+    </div>
+  </div>
+
+  <section id="incoming-call" class="incoming-call hidden">
+    <div class="incoming-card">
+      <span class="incoming-rings">☎</span>
+      <small class="eyebrow">PANGGILAN MASUK</small>
+      <h2 id="incoming-name">Panggilan masuk</h2>
+      <p id="incoming-kind">Voice call</p>
+      <div class="incoming-actions">
+        <button id="decline-call" class="btn danger">Tolak</button>
+        <button id="accept-call" class="btn success">Angkat</button>
+      </div>
+    </div>
+  </section>
 
   <script>if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));}</script>
-  <script type="module" src="/app.js?v=4.0.0"></script>
+  <script type="module" src="/app.js?v=4.1.0"></script>
 </body>
-</html>
+        </html>
+                                                                                                                                                           

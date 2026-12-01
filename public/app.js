@@ -45,7 +45,7 @@ let globalMessageChannel = null;
 let currentMessages = [];
 let replyTarget = null;
 let recorder = null;
-let recordingStream = null;
+let recordingMicPipeline = null;
 let recordingChunks = [];
 let recordingTimer = null;
 let recordingStartedAt = 0;
@@ -66,6 +66,9 @@ let statusViewerState = null;
 let activeLightboxState = null;
 let inChatSearchQuery = '';
 let showArchivedChats = false;
+
+let ownerAccountsCache = [];
+let selectedDeleteAccountId = '';
 
 let callRowsCache = [];
 let callSelectMode = false;
@@ -89,6 +92,179 @@ const THEMES = [
   ['neumorphism','Neumorphism','Inset and extruded soft UI']
 ];
 
+/* ============================================================================
+   THEME & MOBILE VIEWPORT FIX STYLES (ANTI KOTAK PUTIH + CHAT ANTI KEHALANG)
+   ============================================================================ */
+function ensureResponsiveThemeStyles() {
+  if (document.getElementById('putxz-theme-viewport-fix')) return;
+  const style = document.createElement('style');
+  style.id = 'putxz-theme-viewport-fix';
+  style.textContent = `
+    /* Pastikan semua select & input mengikuti tema aktif, tidak pernah kotak putih */
+    .field-select,
+    select.field-select {
+      appearance: none;
+      -webkit-appearance: none;
+      background-color: var(--surface-2, rgba(128,128,128,0.12)) !important;
+      color: var(--text, inherit) !important;
+      border: 1px solid var(--border, rgba(128,128,128,0.25)) !important;
+      border-radius: var(--radius, 14px) !important;
+      padding: 12px 14px !important;
+      font-family: inherit !important;
+      font-size: 0.94rem !important;
+      width: 100%;
+      box-sizing: border-box;
+    }
+    .field-select option {
+      background-color: var(--surface, #1c1a24);
+      color: var(--text, #f5f5f7);
+    }
+
+    /* Daftar akun Owner Panel yang selaras dengan 12 tema */
+    .owner-account-browser {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 250px;
+      overflow-y: auto;
+      padding: 8px;
+      border-radius: var(--radius, 14px);
+      background: var(--surface-2, rgba(128,128,128,0.1));
+      border: 1px solid var(--border, rgba(128,128,128,0.22));
+      box-shadow: var(--shadow, none);
+    }
+    .owner-account-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: calc(var(--radius, 14px) - 2px);
+      background: var(--surface, rgba(255,255,255,0.04));
+      color: var(--text, inherit);
+      border: 1px solid var(--border, rgba(128,128,128,0.18));
+      cursor: pointer;
+      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    }
+    .owner-account-item:hover {
+      border-color: var(--accent, #7c4dff);
+    }
+    .owner-account-item.selected {
+      border-color: var(--accent, #7c4dff);
+      background: color-mix(in srgb, var(--accent, #7c4dff) 16%, var(--surface, transparent));
+      box-shadow: 0 0 0 1px var(--accent, #7c4dff);
+    }
+    .owner-account-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+    .owner-account-meta {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .owner-account-meta strong {
+      font-size: 0.92rem;
+      color: var(--text, inherit);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .owner-account-meta small {
+      font-size: 0.78rem;
+      color: var(--muted, #9a96a6);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .owner-account-badge {
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--surface-2, rgba(128,128,128,0.16));
+      color: var(--text, inherit);
+      border: 1px solid var(--border, rgba(128,128,128,0.22));
+      flex-shrink: 0;
+    }
+    .owner-account-item.selected .owner-account-badge {
+      background: var(--accent, #7c4dff);
+      color: #fff;
+      border-color: var(--accent, #7c4dff);
+    }
+
+    /* Fix layar chat & shell HP agar tidak kehalang URL bar / status bar / navbar HP */
+    #app-shell {
+      position: fixed;
+      inset: 0;
+      top: var(--vvt, 0px);
+      height: var(--vvh, 100dvh);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-sizing: border-box;
+    }
+    #app-shell .topbar {
+      padding-top: max(10px, env(safe-area-inset-top, 10px));
+      flex-shrink: 0;
+    }
+    #app-shell .bottom-nav {
+      padding-bottom: max(8px, env(safe-area-inset-bottom, 8px));
+      flex-shrink: 0;
+    }
+
+    #chat-screen {
+      position: fixed !important;
+      left: 0 !important;
+      right: 0 !important;
+      top: var(--vvt, 0px) !important;
+      height: var(--vvh, 100dvh) !important;
+      max-height: var(--vvh, 100dvh) !important;
+      display: flex !important;
+      flex-direction: column !important;
+      overflow: hidden !important;
+      box-sizing: border-box !important;
+      padding: 0 !important;
+    }
+    #chat-screen.hidden,
+    #app-shell.hidden {
+      display: none !important;
+    }
+    #chat-screen .chat-header {
+      flex-shrink: 0 !important;
+      padding-top: max(10px, env(safe-area-inset-top, 10px)) !important;
+      z-index: 12;
+    }
+    #chat-screen #in-chat-search-bar {
+      flex-shrink: 0 !important;
+      z-index: 11;
+    }
+    #chat-screen #chat-message-list {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      overflow-y: auto !important;
+      overscroll-behavior: contain;
+      padding-bottom: 14px !important;
+    }
+    #chat-screen #reply-bar,
+    #chat-screen #recording-bar {
+      flex-shrink: 0 !important;
+    }
+    #chat-screen .composer-wrap,
+    #chat-screen #composer {
+      flex-shrink: 0 !important;
+      padding-bottom: max(10px, env(safe-area-inset-bottom, 10px)) !important;
+      z-index: 12;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
 function getLocalPrefs() {
   try {
     return JSON.parse(localStorage.getItem(`putxz-prefs-${me?.id || 'guest'}`) || '{}');
@@ -108,6 +284,118 @@ function setChatMetaFlag(key, friendId, value) {
   if (value) map[friendId] = value;
   else delete map[friendId];
   saveLocalPrefs({ [key]: map });
+}
+
+/* ============================================================================
+   ANTI-NOISE & ANTI-LEAK MIC PIPELINE (CALL + VOICE NOTE)
+   Memfilter getaran tangan memegang HP (<165Hz), mematikan AGC berlebih,
+   dan memutus suara latar otomatis saat user tidak berbicara (Noise Gate).
+   ============================================================================ */
+const RAW_MIC_CONSTRAINTS = {
+  echoCancellation: { ideal: true },
+  noiseSuppression: { ideal: true },
+  autoGainControl: { ideal: false },
+  channelCount: { ideal: 1 },
+  sampleRate: { ideal: 48000 }
+};
+
+function createCleanMicPipeline(rawStream) {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) {
+    return {
+      stream: rawStream,
+      cleanup: () => rawStream.getTracks().forEach(t => t.stop())
+    };
+  }
+
+  const ctx = new AudioCtx();
+  if (ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
+
+  const source = ctx.createMediaStreamSource(rawStream);
+
+  // 1. High-pass filter: potong suara gesekan tangan & getaran pegang HP (< 165 Hz)
+  const highPass = ctx.createBiquadFilter();
+  highPass.type = 'highpass';
+  highPass.frequency.value = 165;
+  highPass.Q.value = 0.85;
+
+  // 2. Low-pass filter: potong desis frekuensi tinggi (> 7200 Hz)
+  const lowPass = ctx.createBiquadFilter();
+  lowPass.type = 'lowpass';
+  lowPass.frequency.value = 7200;
+  lowPass.Q.value = 0.7;
+
+  // 3. Compressor lembut agar suara bicara tetap stabil tanpa AGC kasar
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.value = -24;
+  compressor.knee.value = 18;
+  compressor.ratio.value = 3.5;
+  compressor.attack.value = 0.008;
+  compressor.release.value = 0.18;
+
+  // 4. Analyser + Noise Gate: redam otomatis saat diam / cuma pegang HP
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 512;
+  analyser.smoothingTimeConstant = 0.4;
+
+  const gateGain = ctx.createGain();
+  gateGain.gain.value = 0.015;
+
+  const destination = ctx.createMediaStreamDestination();
+
+  source.connect(highPass);
+  highPass.connect(lowPass);
+  lowPass.connect(analyser);
+  lowPass.connect(gateGain);
+  gateGain.connect(compressor);
+  compressor.connect(destination);
+
+  const dataArray = new Float32Array(analyser.fftSize);
+  const OPEN_THRESHOLD = 0.016;  // Ambang suara bicara manusia
+  const CLOSE_THRESHOLD = 0.011; // Hysteresis agar kata tidak terputus-putus
+  const HOLD_MS = 270;
+  let lastSpeechAt = 0;
+  let gateOpen = false;
+  let closed = false;
+
+  const gateTimer = setInterval(() => {
+    if (closed) return;
+    analyser.getFloatTimeDomainData(dataArray);
+    let sumSq = 0;
+    for (let i = 0; i < dataArray.length; i++) {
+      sumSq += dataArray[i] * dataArray[i];
+    }
+    const rms = Math.sqrt(sumSq / dataArray.length);
+    const now = performance.now();
+
+    if (rms >= OPEN_THRESHOLD || (gateOpen && rms >= CLOSE_THRESHOLD)) {
+      lastSpeechAt = now;
+      if (!gateOpen) {
+        gateOpen = true;
+        gateGain.gain.setTargetAtTime(1.0, ctx.currentTime, 0.014);
+      }
+    } else if (gateOpen && now - lastSpeechAt > HOLD_MS) {
+      gateOpen = false;
+      gateGain.gain.setTargetAtTime(0.012, ctx.currentTime, 0.045);
+    }
+  }, 25);
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(gateTimer);
+    try { rawStream.getTracks().forEach(t => t.stop()); } catch {}
+    try { destination.stream.getTracks().forEach(t => t.stop()); } catch {}
+    try { source.disconnect(); } catch {}
+    try { ctx.close(); } catch {}
+  };
+
+  return {
+    stream: destination.stream,
+    cleanup
+  };
 }
 
 /* ============================================================================
@@ -263,6 +551,8 @@ function setupViewportSync() {
       document.documentElement.style.setProperty('--vvt', `${Math.round(vv.offsetTop)}px`);
     } else {
       document.documentElement.style.setProperty('--kb', '0px');
+      document.documentElement.style.setProperty('--vvh', `${window.innerHeight}px`);
+      document.documentElement.style.setProperty('--vvt', '0px');
     }
     if (currentChat && !$('chat-screen').classList.contains('hidden')) {
       requestAnimationFrame(() => scrollMessagesToBottom(false));
@@ -274,6 +564,7 @@ function setupViewportSync() {
     window.visualViewport.addEventListener('scroll', sync);
   }
   window.addEventListener('resize', sync);
+  window.addEventListener('orientationchange', () => setTimeout(sync, 120));
 }
 
 function setupBackNavigationGuard() {
@@ -1946,45 +2237,90 @@ async function importTelegramStickers() {
 }
 
 /* ============================================================================
-   PENGATURAN & OWNER PANEL
+   PENGATURAN & OWNER PANEL (OTOMATIS AMBIL AKUN DARI DATABASE, SESUAI TEMA)
    ============================================================================ */
-async function loadOwnerAccountList() {
-  const select = $('delete-account-select');
-  if (!select) return;
-  select.innerHTML = '<option value="">Memuat daftar akun…</option>';
-  try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('id, username, display_name, is_owner')
-      .order('username', { ascending: true });
-    if (error) throw error;
+function renderOwnerAccountBrowser(filterText = '') {
+  const listEl = $('owner-account-list');
+  if (!listEl) return;
 
-    const candidates = (data || []).filter(u => u.id !== me.id && !u.is_owner);
-    if (!candidates.length) {
-      select.innerHTML = '<option value="">Tidak ada akun anggota yang bisa dihapus</option>';
-      return;
+  const q = filterText.trim().toLowerCase().replace(/^@/, '');
+  const candidates = ownerAccountsCache
+    .filter(u => u.id !== me.id && !u.is_owner)
+    .filter(u => !q || String(u.username || '').toLowerCase().includes(q) || String(u.display_name || '').toLowerCase().includes(q));
+
+  if (!candidates.length) {
+    listEl.innerHTML = `<p class="modal-help" style="margin:6px 4px">${q ? 'Tidak ada akun yang cocok dengan pencarian.' : 'Belum ada akun anggota terdaftar di database.'}</p>`;
+    return;
+  }
+
+  listEl.innerHTML = candidates.map(u => {
+    const isSelected = selectedDeleteAccountId === u.id;
+    return `
+      <button type="button" class="owner-account-item ${isSelected ? 'selected' : ''}" data-pick-account="${escapeHtml(u.id)}" data-pick-username="${escapeHtml(u.username)}">
+        <span class="owner-account-left">
+          ${avatarMarkup(u)}
+          <span class="owner-account-meta">
+            <strong>${escapeHtml(u.display_name || u.username)}</strong>
+            <small>@${escapeHtml(u.username)}</small>
+          </span>
+        </span>
+        <span class="owner-account-badge">${isSelected ? 'Terpilih ✓' : 'Pilih'}</span>
+      </button>
+    `;
+  }).join('');
+
+  listEl.querySelectorAll('[data-pick-account]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const uid = btn.dataset.pickAccount;
+      const uname = btn.dataset.pickUsername;
+      if (selectedDeleteAccountId === uid) {
+        selectedDeleteAccountId = '';
+        if ($('delete-account-username')) $('delete-account-username').value = '';
+      } else {
+        selectedDeleteAccountId = uid;
+        if ($('delete-account-username')) $('delete-account-username').value = uname;
+      }
+      renderOwnerAccountBrowser($('owner-account-search')?.value || '');
+    });
+  });
+}
+
+async function loadOwnerAccountList() {
+  const listEl = $('owner-account-list');
+  if (!listEl) return;
+  listEl.innerHTML = '<p class="modal-help" style="margin:6px 4px">Mengambil daftar akun dari database…</p>';
+  try {
+    const { data: { session: current } } = await supabase.auth.getSession();
+    const response = await fetch('/api/delete-user', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${current.access_token}`
+      }
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'Gagal mengambil daftar akun.');
+
+    ownerAccountsCache = result.users || [];
+    if (selectedDeleteAccountId && !ownerAccountsCache.some(u => u.id === selectedDeleteAccountId)) {
+      selectedDeleteAccountId = '';
     }
-    select.innerHTML =
-      '<option value="">-- Pilih akun yang ingin dihapus --</option>' +
-      candidates.map(u => `<option value="${escapeHtml(u.id)}" data-username="${escapeHtml(u.username)}">${escapeHtml(u.display_name)} (@${escapeHtml(u.username)})</option>`).join('');
+    renderOwnerAccountBrowser($('owner-account-search')?.value || '');
   } catch (err) {
-    select.innerHTML = `<option value="">Gagal memuat akun (${escapeHtml(err.message)})</option>`;
+    listEl.innerHTML = `<p class="modal-help" style="margin:6px 4px">Gagal memuat akun: ${escapeHtml(err.message)}</p>`;
   }
 }
 
 async function deleteAccount(e) {
   const btn = e.currentTarget;
-  const select = $('delete-account-select');
   const manualInput = $('delete-account-username');
-  const selectedUserId = select?.value?.trim() || '';
   const manualUsername = manualInput?.value?.trim().toLowerCase().replace(/^@/, '') || '';
+  const selectedUser = ownerAccountsCache.find(u => u.id === selectedDeleteAccountId);
 
-  if (!selectedUserId && !manualUsername) {
-    return toast('Pilih akun dari daftar atau masukkan username target.', 'error');
+  if (!selectedUser && !manualUsername) {
+    return toast('Pilih akun dari daftar database atau ketik username target.', 'error');
   }
 
-  const chosenOption = select?.selectedOptions?.[0];
-  const labelTarget = chosenOption?.value ? chosenOption.textContent : `@${manualUsername}`;
+  const labelTarget = selectedUser ? `${selectedUser.display_name} (@${selectedUser.username})` : `@${manualUsername}`;
   if (!confirm(`Yakin ingin menghapus permanen akun ${labelTarget}? Tindakan ini tidak bisa dibatalkan.`)) {
     return;
   }
@@ -1999,13 +2335,14 @@ async function deleteAccount(e) {
         Authorization: `Bearer ${current.access_token}`
       },
       body: JSON.stringify({
-        userId: selectedUserId || undefined,
-        username: !selectedUserId ? manualUsername : undefined
+        userId: selectedUser?.id || undefined,
+        username: !selectedUser ? manualUsername : undefined
       })
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || 'Gagal menghapus akun.');
 
+    selectedDeleteAccountId = '';
     if (manualInput) manualInput.value = '';
     toast(`Akun @${result.deleted?.username || manualUsername} berhasil dihapus.`, 'success');
     await loadOwnerAccountList();
@@ -2112,13 +2449,14 @@ function renderSettings() {
 
       <section class="settings-card">
         <h3>Owner panel · Hapus akun</h3>
-        <p class="modal-help">Hapus permanen akun pengguna dari Auth & profil. Akun owner sendiri tidak dapat dihapus dari sini.</p>
-        <label class="modal-form">Pilih akun terdaftar
-          <select id="delete-account-select" class="field-select">
-            <option value="">Memuat daftar akun…</option>
-          </select>
+        <p class="modal-help">Pilih akun langsung dari daftar database di bawah atau ketik username target.</p>
+        <label class="modal-form">Cari akun terdaftar
+          <input id="owner-account-search" class="field-input" placeholder="Filter username atau nama…">
         </label>
-        <label class="modal-form">Atau ketik username manual
+        <div id="owner-account-list" class="owner-account-browser">
+          <p class="modal-help" style="margin:6px 4px">Mengambil daftar akun dari database…</p>
+        </div>
+        <label class="modal-form" style="margin-top:10px">Username target terpilih / manual
           <input id="delete-account-username" class="field-input" maxlength="24" placeholder="username_target">
         </label>
         <div class="settings-actions">
@@ -2155,6 +2493,13 @@ function renderSettings() {
   $('save-privacy').addEventListener('click', savePrivacy);
   $('logout-button').addEventListener('click', logout);
   $('create-account-button')?.addEventListener('click', createAccount);
+  $('owner-account-search')?.addEventListener('input', e => renderOwnerAccountBrowser(e.target.value));
+  $('delete-account-username')?.addEventListener('input', e => {
+    const typed = e.target.value.trim().toLowerCase().replace(/^@/, '');
+    const matched = ownerAccountsCache.find(u => u.id !== me.id && !u.is_owner && String(u.username || '').toLowerCase() === typed);
+    selectedDeleteAccountId = matched ? matched.id : '';
+    renderOwnerAccountBrowser($('owner-account-search')?.value || '');
+  });
   $('delete-account-button')?.addEventListener('click', deleteAccount);
   $('refresh-account-list-button')?.addEventListener('click', loadOwnerAccountList);
   if (profile.is_owner) loadOwnerAccountList();
@@ -2358,16 +2703,8 @@ function bindReplySwipe() {
 }
 
 /* ============================================================================
-   CALL & VIDEO CALL
+   CALL & VIDEO CALL (KIND: 'voice' | 'video' + ANTI-LEAK NOISE GATE)
    ============================================================================ */
-const CLEAN_AUDIO_CONSTRAINTS = {
-  echoCancellation: true,
-  noiseSuppression: true,
-  autoGainControl: true,
-  channelCount: 1,
-  sampleRate: 48000
-};
-
 function secureMediaCheck() {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     throw new Error('Mikrofon dan kamera memerlukan HTTPS yang valid. Buka aplikasi dari URL https:// Vercel.');
@@ -2435,34 +2772,58 @@ function syncFloatingCallView() {
   }
 }
 
+async function acquireCallLocalMedia(callKind) {
+  const rawAudioStream = await navigator.mediaDevices.getUserMedia({
+    audio: RAW_MIC_CONSTRAINTS,
+    video: false
+  });
+  const micPipeline = createCleanMicPipeline(rawAudioStream);
+  const combinedStream = new MediaStream();
+  micPipeline.stream.getAudioTracks().forEach(t => combinedStream.addTrack(t));
+
+  if (callKind === 'video') {
+    try {
+      const camStream = await acquireCameraStream('user');
+      camStream.getVideoTracks().forEach(t => combinedStream.addTrack(t));
+    } catch (camErr) {
+      micPipeline.cleanup();
+      throw camErr;
+    }
+  }
+
+  return { localStream: combinedStream, micPipeline };
+}
+
 async function startCall(friend, kind) {
   if (!friend) return;
   if (blockedIds.has(friend.id)) return toast('Buka blokir pengguna ini dulu sebelum menelepon.', 'error');
-  let acquiredStream = null;
+  const callKind = kind === 'video' ? 'video' : 'voice';
+  let acquired = null;
   try {
     secureMediaCheck();
-    const localStream = await navigator.mediaDevices.getUserMedia({
-      audio: CLEAN_AUDIO_CONSTRAINTS,
-      video: kind === 'video' ? { facingMode: 'user' } : false
-    });
-    acquiredStream = localStream;
-    const { data: call, error } = await supabase.from('calls').insert({ caller_id: me.id, callee_id: friend.id, kind, status: 'ringing' }).select().single();
+    acquired = await acquireCallLocalMedia(callKind);
+    const { data: call, error } = await supabase
+      .from('calls')
+      .insert({ caller_id: me.id, callee_id: friend.id, kind: callKind, status: 'ringing' })
+      .select()
+      .single();
     if (error) throw error;
     activeCall = {
       id: call.id,
       peer: friend,
-      kind,
+      kind: callKind,
       role: 'caller',
-      localStream,
+      localStream: acquired.localStream,
+      micPipeline: acquired.micPipeline,
       remoteStream: null,
       pc: null,
       channel: null,
       remoteCandidates: [],
       startedAt: null,
       facingMode: 'user',
-      cameraEnabled: kind === 'video'
+      cameraEnabled: callKind === 'video'
     };
-    await prepareCallUi(friend, kind, 'Memanggil…');
+    await prepareCallUi(friend, callKind, 'Memanggil…');
     await setupPeerConnection();
     await subscribeCallSignals();
     const offer = await activeCall.pc.createOffer();
@@ -2470,7 +2831,8 @@ async function startCall(friend, kind) {
     await sendCallSignal('offer', offer);
     toast('Memanggil teman…');
   } catch (error) {
-    acquiredStream?.getTracks().forEach(t => t.stop());
+    acquired?.micPipeline?.cleanup();
+    acquired?.localStream?.getTracks().forEach(t => t.stop());
     toast(error.message || 'Panggilan gagal dimulai.', 'error');
     await closeActiveCall(true);
   }
@@ -2498,28 +2860,28 @@ async function acceptIncomingCall() {
   if (!incomingCall) return;
   stopCallRingtone();
   const { call, friend } = incomingCall;
+  const callKind = call.kind === 'video' ? 'video' : 'voice';
+  let acquired = null;
   try {
     secureMediaCheck();
-    const localStream = await navigator.mediaDevices.getUserMedia({
-      audio: CLEAN_AUDIO_CONSTRAINTS,
-      video: call.kind === 'video' ? { facingMode: 'user' } : false
-    });
+    acquired = await acquireCallLocalMedia(callKind);
     activeCall = {
       id: call.id,
       peer: friend,
-      kind: call.kind,
+      kind: callKind,
       role: 'callee',
-      localStream,
+      localStream: acquired.localStream,
+      micPipeline: acquired.micPipeline,
       remoteStream: null,
       pc: null,
       channel: null,
       remoteCandidates: [],
       startedAt: null,
       facingMode: 'user',
-      cameraEnabled: call.kind === 'video'
+      cameraEnabled: callKind === 'video'
     };
     $('incoming-call').classList.add('hidden'); incomingCall = null;
-    await prepareCallUi(friend, call.kind, 'Menghubungkan…');
+    await prepareCallUi(friend, callKind, 'Menghubungkan…');
     await setupPeerConnection();
     await subscribeCallSignals();
     let offer = null;
@@ -2542,6 +2904,8 @@ async function acceptIncomingCall() {
     await sendCallSignal('answer', answer);
     await supabase.from('calls').update({ status: 'accepted', answered_at: new Date().toISOString() }).eq('id', call.id);
   } catch (error) {
+    acquired?.micPipeline?.cleanup();
+    acquired?.localStream?.getTracks().forEach(t => t.stop());
     toast(error.message, 'error');
     if (incomingCall?.call.id === call.id) {
       try { await supabase.from('calls').update({ status: 'rejected', ended_at: new Date().toISOString() }).eq('id', call.id); } catch {}
@@ -2822,6 +3186,7 @@ async function closeActiveCall(remote = false) {
     }
     activeCall = null;
     try { call.pc?.close(); } catch {}
+    call.micPipeline?.cleanup();
     call.localStream?.getTracks().forEach(t => t.stop());
     if (call.channel) await supabase.removeChannel(call.channel);
   }
@@ -2835,12 +3200,13 @@ async function closeActiveCall(remote = false) {
 
 window.addEventListener('beforeunload', () => {
   if (activeCall) {
+    try { activeCall.micPipeline?.cleanup(); } catch {}
     try { activeCall.localStream?.getTracks().forEach(t => t.stop()); } catch {}
   }
 });
 
 /* ============================================================================
-   VOICE NOTE (VN) RECORDING
+   VOICE NOTE (VN) RECORDING DENGAN NOISE GATE YANG SAMA
    ============================================================================ */
 function pickSupportedAudioMime() {
   if (typeof MediaRecorder === 'undefined') return '';
@@ -2875,22 +3241,23 @@ async function toggleRecording() {
   }
   try {
     secureMediaCheck();
-    recordingStream = await navigator.mediaDevices.getUserMedia({ audio: CLEAN_AUDIO_CONSTRAINTS });
+    const rawStream = await navigator.mediaDevices.getUserMedia({ audio: RAW_MIC_CONSTRAINTS });
+    recordingMicPipeline = createCleanMicPipeline(rawStream);
     recordingChunks = [];
     recordingCanceled = false;
 
     const preferredMime = pickSupportedAudioMime();
     const options = { audioBitsPerSecond: 64000 };
     if (preferredMime) options.mimeType = preferredMime;
-    recorder = new MediaRecorder(recordingStream, options);
+    recorder = new MediaRecorder(recordingMicPipeline.stream, options);
 
     recorder.ondataavailable = e => {
       if (e.data && e.data.size > 0) recordingChunks.push(e.data);
     };
 
     recorder.onstop = async () => {
-      recordingStream?.getTracks().forEach(t => t.stop());
-      recordingStream = null;
+      recordingMicPipeline?.cleanup();
+      recordingMicPipeline = null;
       const wasCanceled = recordingCanceled;
       const rawMime = recorder?.mimeType || preferredMime || 'audio/webm';
       const cleanMime = rawMime.split(';')[0].trim() || 'audio/webm';
@@ -2927,6 +3294,8 @@ async function toggleRecording() {
       $('recording-timer').textContent = `Merekam VN ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
     }, 500);
   } catch (error) {
+    recordingMicPipeline?.cleanup();
+    recordingMicPipeline = null;
     stopRecordingUi();
     toast(error.message || 'Izin mikrofon ditolak.', 'error');
   }
@@ -2936,6 +3305,7 @@ async function toggleRecording() {
    EVENT LISTENERS
    ============================================================================ */
 function bindEvents() {
+  ensureResponsiveThemeStyles();
   setupViewportSync();
   setupBackNavigationGuard();
   setupFloatingCallDrag();
@@ -3034,7 +3404,8 @@ function bindEvents() {
   $('sticker-button').addEventListener('click', openStickerPicker);
   $('record-button').addEventListener('click', toggleRecording);
 
-  $('voice-call-button').addEventListener('click', () => startCall(currentChat, 'audio'));
+  // Gunakan 'voice' (sesuai constraint calls_kind_check di Supabase)
+  $('voice-call-button').addEventListener('click', () => startCall(currentChat, 'voice'));
   $('video-call-button').addEventListener('click', () => startCall(currentChat, 'video'));
 
   $('mute-call').addEventListener('click', () => {

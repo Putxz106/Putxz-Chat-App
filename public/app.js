@@ -30,6 +30,7 @@ const SVG_VIDEO = `<svg class="ui-svg" viewBox="0 0 24 24"><polygon points="23 7
 const SVG_GALLERY = `<svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
 const SVG_CLIP = `<svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`;
 const SVG_SCREEN = `<svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>`;
+const SVG_CLOCK = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
 
 let supabase;
 let publicSupabaseConfig = { url: '', key: '' };
@@ -47,6 +48,8 @@ let friendChannel = null;
 let callInboxChannel = null;
 let globalMessageChannel = null;
 let currentMessages = [];
+let pendingMessages = [];
+let pendingFlushRunning = false;
 let replyTarget = null;
 let recorder = null;
 let recordingMicPipeline = null;
@@ -212,6 +215,20 @@ function ensureResponsiveThemeStyles() {
       border: 1px solid var(--border, rgba(128,128,128,0.22));
       font-size: 0.95rem;
       flex-shrink: 0;
+    }
+    .sound-picker-trigger {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      text-align: left;
+      padding: 11px 14px;
+      border-radius: var(--radius, 14px);
+      background: var(--surface-2, rgba(128,128,128,0.12));
+      color: var(--text, inherit);
+      border: 1px solid var(--border, rgba(128,128,128,0.25));
+      cursor: pointer;
     }
 
     /* Fix scroll untuk semua halaman di #app-shell */
@@ -436,9 +453,9 @@ function ensureResponsiveThemeStyles() {
       gap: 10px;
       text-align: center;
       padding: 24px;
-      background: #050507;
+      background: #000000;
       color: #fff;
-      z-index: 4;
+      z-index: 6;
     }
     .view-once-curtain.hidden {
       display: none !important;
@@ -451,6 +468,11 @@ function ensureResponsiveThemeStyles() {
       pointer-events: none;
       user-select: none;
       -webkit-touch-callout: none;
+      transition: filter 0.06s linear, opacity 0.06s linear;
+    }
+    .view-once-masked {
+      filter: blur(44px) brightness(0) !important;
+      opacity: 0 !important;
     }
   `;
   document.head.appendChild(style);
@@ -503,21 +525,24 @@ function markStatusIdSeen(statusId) {
 }
 
 /* ============================================================================
-   DAFTAR SUARA KUSTOM (CHAT, CALL, VIDEOCALL)
+   DAFTAR SUARA KUSTOM (CHAT & PANGGILAN CALL/VIDEOCALL JADI SATU)
    ============================================================================ */
 function getSoundLibrary(type) {
+  const normalized = type === 'videocall' ? 'call' : type;
   const prefs = getLocalPrefs();
-  const list = prefs[`soundLibrary_${type}`];
+  const list = prefs[`soundLibrary_${normalized}`];
   return Array.isArray(list) ? list : [];
 }
 function getSelectedSoundId(type) {
+  const normalized = type === 'videocall' ? 'call' : type;
   const prefs = getLocalPrefs();
-  return prefs[`selectedSoundId_${type}`] || 'default';
+  return prefs[`selectedSoundId_${normalized}`] || 'default';
 }
 function getActiveCustomSound(type) {
-  const selectedId = getSelectedSoundId(type);
+  const normalized = type === 'videocall' ? 'call' : type;
+  const selectedId = getSelectedSoundId(normalized);
   if (selectedId === 'default') return null;
-  return getSoundLibrary(type).find(item => item.id === selectedId) || null;
+  return getSoundLibrary(normalized).find(item => item.id === selectedId) || null;
 }
 
 /* ============================================================================
@@ -627,7 +652,7 @@ function createCleanMicPipeline(rawStream) {
 }
 
 /* ============================================================================
-   SOUND ENGINE (CHAT, CALL, VIDEOCALL)
+   SOUND ENGINE (CHAT & CALL/VIDEOCALL)
    ============================================================================ */
 function playSynthTone(type = 'chat') {
   try {
@@ -650,7 +675,7 @@ function playSynthTone(type = 'chat') {
         osc.stop(now + i * 0.11 + 0.25);
       });
     } else {
-      const notes = type === 'videocall' ? [587.33, 783.99, 987.77, 1174.66] : [523.25, 659.25, 783.99, 1046.5];
+      const notes = [523.25, 659.25, 783.99, 1046.5];
       notes.forEach((freq, i) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -668,33 +693,33 @@ function playSynthTone(type = 'chat') {
   } catch {}
 }
 
-function playSoundAssetOrTone(type = 'chat', customSoundObj = null, loop = false) {
-  const chosen = customSoundObj !== undefined ? customSoundObj : getActiveCustomSound(type);
+function playSoundAssetOrTone(type = 'chat', customSoundObj = undefined, loop = false) {
+  const normalized = type === 'videocall' ? 'call' : type;
+  const chosen = customSoundObj !== undefined ? customSoundObj : getActiveCustomSound(normalized);
   if (chosen?.dataUrl) {
     try {
       const audio = new Audio(chosen.dataUrl);
       audio.loop = loop;
       audio.volume = 0.92;
-      audio.play().catch(() => playSynthTone(type));
+      audio.play().catch(() => playSynthTone(normalized));
       return audio;
     } catch {}
   }
-  playSynthTone(type);
+  playSynthTone(normalized);
   return null;
 }
 
-function startCallRingtone(isVideo = false) {
+function startCallRingtone() {
   stopCallRingtone();
-  const type = isVideo ? 'videocall' : 'call';
   const prefs = getLocalPrefs();
   if (prefs.muteAllCallSounds) return;
-  const chosen = getActiveCustomSound(type) || (isVideo ? getActiveCustomSound('call') : null);
+  const chosen = getActiveCustomSound('call');
   if (chosen?.dataUrl) {
-    activeRingAudio = playSoundAssetOrTone(type, chosen, true);
+    activeRingAudio = playSoundAssetOrTone('call', chosen, true);
     return;
   }
-  playSynthTone(type);
-  ringtoneInterval = setInterval(() => playSynthTone(type), 2200);
+  playSynthTone('call');
+  ringtoneInterval = setInterval(() => playSynthTone('call'), 2200);
 }
 
 function stopCallRingtone() {
@@ -707,7 +732,7 @@ function stopCallRingtone() {
 }
 
 /* ============================================================================
-   SYSTEM NOTIFICATIONS (AVATAR PNG TAJAM, CHANNEL NOTIF HP, BALAS BACKGROUND)
+   SYSTEM NOTIFICATIONS
    ============================================================================ */
 let cachedBadgePng = null;
 function buildNotificationBadgePng() {
@@ -822,7 +847,6 @@ async function showSystemChatNotification(sender, message) {
         previewImage = await getSignedMedia(message.media_path, 'chat-media') || undefined;
       }
 
-      // Jika memakai suara kustom, bunyikan suara kustom dan set silent:true agar tidak tabrakan dengan suara sistem
       if (!muteAll && customSound?.dataUrl) {
         playSoundAssetOrTone('chat', customSound, false);
       }
@@ -864,7 +888,7 @@ async function showSystemCallNotification(caller, call) {
   const prefs = getLocalPrefs();
   const muteAll = Boolean(prefs.muteAllCallSounds);
   const isVideo = call.kind === 'video';
-  const customSound = getActiveCustomSound(isVideo ? 'videocall' : 'call') || (isVideo ? getActiveCustomSound('call') : null);
+  const customSound = getActiveCustomSound('call');
 
   if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
     try {
@@ -874,7 +898,7 @@ async function showSystemCallNotification(caller, call) {
       const badgePng = buildNotificationBadgePng();
 
       if (!muteAll && customSound?.dataUrl) {
-        startCallRingtone(isVideo);
+        startCallRingtone();
       }
 
       await reg.showNotification(caller.display_name, {
@@ -906,7 +930,7 @@ async function showSystemCallNotification(caller, call) {
   }
 
   if (document.visibilityState === 'visible') {
-    startCallRingtone(isVideo);
+    startCallRingtone();
   }
 }
 
@@ -1109,6 +1133,7 @@ async function startApplication() {
   startHeartbeat();
   subscribeFriendsAndCalls();
   requestNotificationPermissionIfNeeded();
+  flushPendingMessages().catch(() => {});
 
   const params = new URLSearchParams(window.location.search);
   const openChatParam = params.get('chat');
@@ -1200,6 +1225,7 @@ function startHeartbeat() {
   beat();
   heartbeatTimer = setInterval(async () => {
     await beat();
+    if (pendingMessages.length) flushPendingMessages().catch(() => {});
     try {
       await refreshFriends();
       if (currentChat) {
@@ -1217,7 +1243,7 @@ function startHeartbeat() {
   }, 25000);
   visibilityHandler = () => { writePresence(document.visibilityState !== 'hidden'); };
   pageHideHandler = () => { writePresence(false); };
-  focusHandler = beat;
+  focusHandler = () => { beat(); flushPendingMessages().catch(() => {}); };
   document.addEventListener('visibilitychange', visibilityHandler);
   window.addEventListener('pagehide', pageHideHandler);
   window.addEventListener('focus', focusHandler);
@@ -1232,7 +1258,7 @@ function stopHeartbeat() {
 }
 
 /* ============================================================================
-   DASHBOARD CHAT LIST
+   DASHBOARD CHAT LIST (OTOMATIS KELUAR DARI ARSIP JIKA KOSONG)
    ============================================================================ */
 async function renderChatList() {
   const list = $('chat-list');
@@ -1271,6 +1297,12 @@ async function renderChatList() {
   const mutedMap = getChatMetaMap('mutedChats');
 
   const archivedFriends = friends.filter(f => archivedMap[f.id]);
+
+  // Kalau di arsip sudah tidak ada chat sama sekali, otomatis keluar dari halaman arsip
+  if (archivedFriends.length === 0) {
+    showArchivedChats = false;
+  }
+
   const visibleFriends = showArchivedChats ? archivedFriends : friends.filter(f => !archivedMap[f.id]);
 
   if (archivedFriends.length > 0) {
@@ -1286,7 +1318,6 @@ async function renderChatList() {
       renderChatList();
     });
   } else {
-    showArchivedChats = false;
     $('archived-banner').classList.add('hidden');
   }
 
@@ -1371,6 +1402,13 @@ function openChatRowMenu(friendId) {
   });
   $('row-act-archive').addEventListener('click', () => {
     setChatMetaFlag('archivedChats', friendId, !isArchived);
+    // Jika mengeluarkan dari arsip dan tidak ada chat tersisa di arsip, otomatis keluar dari mode arsip
+    if (isArchived) {
+      const remainingArchived = friends.filter(f => getChatMetaMap('archivedChats')[f.id]);
+      if (remainingArchived.length === 0) {
+        showArchivedChats = false;
+      }
+    }
     closeModal();
     renderChatList();
     toast(!isArchived ? 'Chat diarsipkan.' : 'Chat dikeluarkan dari arsip.');
@@ -1419,7 +1457,7 @@ function jumpToMessage(targetMessageId, statusSnippet = '') {
 }
 
 /* ============================================================================
-   RUANG CHAT + PISAH TOMBOL GALERI & FILE + KEYBOARD TETAP BERDIRI
+   RUANG CHAT + PISAH TOMBOL GALERI & FILE + OPTIMISTIC SEND (IKON JAM SAAT LAG)
    ============================================================================ */
 function setupSplitAttachButtons() {
   const attachBtn = $('attach-button');
@@ -1571,28 +1609,40 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
   const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
   const wasNearBottom = distanceFromBottom < 95;
 
-  const { data, error } = await supabase
-    .from('messages')
-    .select('id,conversation_id,sender_id,kind,body,caption,media_path,reply_to,is_view_once,viewed_once_at,edited_at,read_at,deleted_at,created_at')
-    .eq('conversation_id', currentConversationId)
-    .order('created_at', { ascending:true })
-    .limit(300);
-  if (error) { toast('Gagal memuat pesan: ' + error.message, 'error'); return; }
+  let serverRows = [];
+  try {
+    const { data, error } = await supabase
+      .from('messages')
+      .select('id,conversation_id,sender_id,kind,body,caption,media_path,reply_to,is_view_once,viewed_once_at,edited_at,read_at,deleted_at,created_at')
+      .eq('conversation_id', currentConversationId)
+      .order('created_at', { ascending:true })
+      .limit(300);
+    if (!error && Array.isArray(data)) {
+      serverRows = data;
+    }
+  } catch {}
+
+  const pendingForConv = pendingMessages.filter(p => p.conversation_id === currentConversationId);
+  const combinedRows = [...serverRows, ...pendingForConv].sort(
+    (a, b) => new Date(a.created_at) - new Date(b.created_at)
+  );
 
   const clearedCutoff = getChatMetaMap('clearedAt')[currentChat.id];
-  let filtered = (data || []).filter(m => !clearedCutoff || new Date(m.created_at) > new Date(clearedCutoff));
+  let filtered = combinedRows.filter(m => !clearedCutoff || new Date(m.created_at) > new Date(clearedCutoff));
   if (inChatSearchQuery) {
     const q = inChatSearchQuery.toLowerCase();
     filtered = filtered.filter(m => !m.deleted_at && ((m.body || '').toLowerCase().includes(q) || (m.caption || '').toLowerCase().includes(q)));
   }
   currentMessages = filtered;
 
-  const unreadIds = currentMessages.filter(m => m.sender_id !== me.id && !m.read_at && !m.deleted_at).map(m => m.id);
+  const unreadIds = currentMessages
+    .filter(m => !m._pending && m.sender_id !== me.id && !m.read_at && !m.deleted_at)
+    .map(m => m.id);
   if (unreadIds.length) {
     supabase.from('messages').update({ read_at:new Date().toISOString() }).in('id', unreadIds).then(() => {});
   }
 
-  const messageIds = currentMessages.map(m => m.id);
+  const messageIds = currentMessages.filter(m => !m._pending).map(m => m.id);
   let reactions = [];
   if (messageIds.length) {
     const result = await supabase.from('message_reactions').select('id,message_id,user_id,emoji').in('message_id', messageIds);
@@ -1602,6 +1652,10 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
   const byId = new Map(currentMessages.map(m => [m.id, m]));
   const mediaUrls = new Map();
   for (const msg of currentMessages) {
+    if (msg._localPreviewUrl) {
+      mediaUrls.set(msg.id, msg._localPreviewUrl);
+      continue;
+    }
     if (msg.media_path && !msg.deleted_at) {
       if (msg.is_view_once && msg.viewed_once_at) continue;
       const bucket = msg.kind === 'sticker' ? 'stickers' : 'chat-media';
@@ -1671,11 +1725,16 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
     });
     const reactionHtml = grouped.size ? `<div class="reaction-line">${[...grouped].map(([emoji, v]) => `<button class="reaction-chip" data-react-message="${msg.id}" data-react-emoji="${escapeHtml(emoji)}">${escapeHtml(emoji)} ${v.count}</button>`).join('')}</div>` : '';
 
+    // Ikon status pengiriman: jam (SVG_CLOCK) jika masih lag / tertunda, centang (✓ / ✓✓) setelah masuk server
+    const statusIcon = mine
+      ? (msg._pending ? `<span title="Menunggu jaringan…">${SVG_CLOCK}</span>` : `<span>${msg.read_at ? '✓✓' : '✓'}</span>`)
+      : '';
+
     return `<article class="message-row ${mine?'mine':''}" data-message-id="${msg.id}" data-mine="${mine}">
-      <div class="message-bubble">
+      <div class="message-bubble" style="${msg._pending ? 'opacity:0.88' : ''}">
         ${reply ? `<div class="message-reply-ref" data-jump-message="${escapeHtml(reply.id)}"><strong>${reply.sender_id === me.id ? 'You' : escapeHtml(currentChat.display_name)}</strong><span>${escapeHtml(replyText.slice(0, 100))}</span></div>` : ''}
         ${mediaHtml}${body}${caption}
-        <div class="message-meta">${msg.edited_at ? '<span class="message-edited">diedit</span>' : ''}<span>${timeLabel(msg.created_at)}</span>${mine ? `<span>${msg.read_at ? '✓✓' : '✓'}</span>` : ''}</div>
+        <div class="message-meta">${msg.edited_at ? '<span class="message-edited">diedit</span>' : ''}<span>${timeLabel(msg.created_at)}</span>${statusIcon}</div>
       </div>
       ${reactionHtml}
     </article>`;
@@ -1730,7 +1789,7 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
 }
 
 /* ============================================================================
-   LIGHTBOX & PROTEKSI VIEW ONCE (LANGSUNG TERBUKA + BLOKIR SS/REKAM/SHARE)
+   LIGHTBOX & PROTEKSI VIEW ONCE (ANTI-SS / ANTI-REKAM / ANTI-SCREEN-SHARE)
    ============================================================================ */
 function isScreenSharingActive() {
   if (!activeCall) return false;
@@ -1762,11 +1821,11 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
         <div class="view-once-curtain ${blockedByShare ? '' : 'hidden'}" id="view-once-curtain">
           <div style="font-size:1.8rem">🔒</div>
           <strong id="vo-curtain-title">${blockedByShare ? 'Layar ditutup saat berbagi layar / VC' : 'Layar disembunyikan sementara'}</strong>
-          <small id="vo-curtain-desc">${blockedByShare ? 'Hentikan berbagi layar untuk melihat foto/video sekali lihat.' : 'Tahan atau sentuh layar untuk melihat kembali.'}</small>
+          <small id="vo-curtain-desc">${blockedByShare ? 'Hentikan berbagi layar untuk melihat foto/video sekali lihat.' : 'Ketuk layar untuk menampilkan kembali.'}</small>
         </div>
         ${msg.kind === 'video'
-          ? `<video id="vo-video" class="view-once-video" src="${escapeHtml(url)}" playsinline autoplay loop controlsList="nodownload nofullscreen" style="${blockedByShare ? 'opacity:0' : 'opacity:1'}"></video>`
-          : `<canvas id="vo-canvas" class="view-once-canvas" style="${blockedByShare ? 'opacity:0' : 'opacity:1'}"></canvas>`
+          ? `<video id="vo-video" class="view-once-video ${blockedByShare ? 'view-once-masked' : ''}" src="${escapeHtml(url)}" playsinline autoplay loop controlsList="nodownload nofullscreen"></video>`
+          : `<canvas id="vo-canvas" class="view-once-canvas ${blockedByShare ? 'view-once-masked' : ''}"></canvas>`
         }
       </div>
     `;
@@ -1808,9 +1867,9 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
       if ($('vo-curtain-title')) $('vo-curtain-title').textContent = reasonTitle;
       if ($('vo-curtain-desc')) $('vo-curtain-desc').textContent = reasonDesc;
       curtain.classList.remove('hidden');
-      if (voCanvas) voCanvas.style.opacity = '0';
+      if (voCanvas) voCanvas.classList.add('view-once-masked');
       if (voVideo) {
-        voVideo.style.opacity = '0';
+        voVideo.classList.add('view-once-masked');
         try { voVideo.pause(); } catch {}
       }
     };
@@ -1821,17 +1880,18 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
         return;
       }
       curtain.classList.add('hidden');
-      if (voCanvas) voCanvas.style.opacity = '1';
+      if (voCanvas) voCanvas.classList.remove('view-once-masked');
       if (voVideo) {
-        voVideo.style.opacity = '1';
+        voVideo.classList.remove('view-once-masked');
         voVideo.play().catch(() => {});
       }
     };
 
+    // Blokir gestur multi-jari (swipe 3 jari / screenshot gestur) seketika pada frame pertama
     shield.addEventListener('touchstart', (e) => {
       if (e.touches.length >= 2) {
         e.preventDefault();
-        maskViewOnce('Terdeteksi multi-sentuh / screenshot', 'Layar ditutup otomatis.');
+        maskViewOnce('Terdeteksi gestur screenshot', 'Layar ditutup otomatis.');
         return;
       }
       unmaskIfSafe();
@@ -1840,16 +1900,37 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
     shield.addEventListener('touchmove', (e) => {
       if (e.touches.length >= 2) {
         e.preventDefault();
-        maskViewOnce('Terdeteksi multi-sentuh / screenshot', 'Layar ditutup otomatis.');
+        maskViewOnce('Terdeteksi gestur screenshot', 'Layar ditutup otomatis.');
       }
     }, { passive: false });
+
+    shield.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary) {
+        maskViewOnce('Terdeteksi sentuhan ganda', 'Layar ditutup otomatis.');
+      }
+    });
 
     shield.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       maskViewOnce('Aksi diblokir', 'Layar disembunyikan.');
     });
 
-    activeLightboxState = { isViewOnce, maskViewOnce, unmaskIfSafe };
+    // Tutup layar jika viewport menyusut mendadak (misal panel screenshot / assistant muncul)
+    const initialVh = window.visualViewport?.height || window.innerHeight;
+    const onViewportShift = () => {
+      const curVh = window.visualViewport?.height || window.innerHeight;
+      if (Math.abs(curVh - initialVh) > 40) {
+        maskViewOnce('Layar disembunyikan', 'Perubahan tampilan sistem terdeteksi.');
+      }
+    };
+    window.visualViewport?.addEventListener('resize', onViewportShift);
+
+    activeLightboxState = {
+      isViewOnce,
+      maskViewOnce,
+      unmaskIfSafe,
+      cleanup: () => window.visualViewport?.removeEventListener('resize', onViewportShift)
+    };
   } else if (msg.kind === 'video') {
     stage.innerHTML = `<video src="${escapeHtml(url)}" controls autoplay playsinline oncontextmenu="return false"></video>`;
     activeLightboxState = { isViewOnce: false };
@@ -1871,6 +1952,7 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
 }
 
 function closeLightbox() {
+  activeLightboxState?.cleanup?.();
   const stage = $('lightbox-stage');
   const vid = stage.querySelector('video');
   if (vid) { try { vid.pause(); vid.src = ''; } catch {} }
@@ -1887,19 +1969,12 @@ document.addEventListener('visibilitychange', () => {
   if (activeLightboxState?.isViewOnce) {
     if (document.hidden) {
       activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Ketuk layar saat kembali ke aplikasi untuk melihat.');
-    } else {
-      activeLightboxState.unmaskIfSafe?.();
     }
   }
 });
 window.addEventListener('blur', () => {
   if (activeLightboxState?.isViewOnce) {
-    activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Terdeteksi pindah layar / overlay perekam.');
-  }
-});
-window.addEventListener('focus', () => {
-  if (activeLightboxState?.isViewOnce && !document.hidden) {
-    activeLightboxState.unmaskIfSafe?.();
+    activeLightboxState.maskViewOnce?.('Layar disembunyikan', 'Terdeteksi tangkapan layar / pindah layar / overlay perekam.');
   }
 });
 window.addEventListener('keydown', (e) => {
@@ -1918,21 +1993,80 @@ function setReply(messageId) {
   $('message-input').focus();
 }
 
+/* ============================================================================
+   OPTIMISTIC SEND & ANTREAN PESAN SAAT JARINGAN LAG (IKON JAM -> CENTANG)
+   ============================================================================ */
+async function flushPendingMessages() {
+  if (pendingFlushRunning || !pendingMessages.length || !supabase) return;
+  pendingFlushRunning = true;
+  try {
+    while (pendingMessages.length > 0) {
+      const item = pendingMessages[0];
+      const payload = {
+        conversation_id: item.conversation_id,
+        sender_id: item.sender_id,
+        kind: item.kind,
+        body: item.body,
+        caption: item.caption,
+        media_path: item.media_path,
+        reply_to: item.reply_to,
+        is_view_once: item.is_view_once
+      };
+      const { error } = await supabase.from('messages').insert(payload);
+      if (error) {
+        // Jika error jaringan / timeout, biarkan di antrean dengan ikon jam dan coba lagi nanti
+        break;
+      }
+      pendingMessages.shift();
+      if (currentConversationId === item.conversation_id) {
+        await renderMessages(false, true);
+      }
+      renderChatList().catch(() => {});
+    }
+  } finally {
+    pendingFlushRunning = false;
+  }
+}
+
+window.addEventListener('online', () => {
+  flushPendingMessages().catch(() => {});
+});
+
 async function sendMessage({ body = '', kind = 'text', caption = '', media_path = null, reply_to = null, is_view_once = false }) {
   if (!currentConversationId) throw new Error('Buka chat terlebih dahulu.');
   if (currentChat && blockedIds.has(currentChat.id)) throw new Error('Buka blokir teman ini dulu untuk mengirim pesan.');
-  const row = { conversation_id:currentConversationId, sender_id:me.id, kind, body, caption, media_path, reply_to, is_view_once };
-  const { error } = await supabase.from('messages').insert(row);
-  if (error) throw error;
-  await renderMessages(true, false);
+
+  const tempId = `pending-${crypto.randomUUID()}`;
+  const optimisticRow = {
+    id: tempId,
+    _pending: true,
+    conversation_id: currentConversationId,
+    sender_id: me.id,
+    kind,
+    body,
+    caption,
+    media_path,
+    reply_to,
+    is_view_once,
+    created_at: new Date().toISOString(),
+    read_at: null,
+    deleted_at: null
+  };
+
+  // Langsung bersihkan kotak input & tampilkan bubble dengan ikon jam (🕒)
   $('message-input').value = '';
   $('message-input').style.height = '40px';
-  replyTarget = null; $('reply-bar').classList.add('hidden');
-  // Pertahankan fokus input agar keyboard HP tetap berdiri dan tidak turun
+  replyTarget = null;
+  $('reply-bar').classList.add('hidden');
   if (kind === 'text') {
     requestAnimationFrame(() => $('message-input')?.focus({ preventScroll: true }));
   }
-  renderChatList().catch(console.warn);
+
+  pendingMessages.push(optimisticRow);
+  await renderMessages(true, false);
+
+  // Kirim ke server di latar belakang; ketika sukses, ikon jam otomatis berubah jadi centang (✓)
+  flushPendingMessages().catch(() => {});
 }
 
 async function sendTypingSignal() {
@@ -2366,7 +2500,6 @@ async function openUserStatuses(userId) {
   const person = userId === me.id ? profile : friends.find(f => f.id === userId);
   if (!person) return;
 
-  // Otomatis mulai dari status baru yang belum dilihat (jika status lama sudah dilihat)
   let startIdx = 0;
   if (userId !== me.id) {
     const seenSet = getSeenStatusIds();
@@ -3031,48 +3164,72 @@ async function importTelegramStickers() {
 }
 
 /* ============================================================================
-   PENGATURAN, DAFTAR SUARA (CHAT/CALL/VIDCALL), PRIVASI STATUS & OWNER PANEL
+   PENGATURAN: POPUP DAFTAR SUARA (CHAT & PANGGILAN CALL/VIDCALL JADI SATU)
    ============================================================================ */
-function renderSoundListBrowser(type) {
-  const container = $(`sound-browser-${type}`);
-  if (!container) return;
-  const list = getSoundLibrary(type);
-  const activeId = getSelectedSoundId(type);
-
+function openSoundPickerModal(type) {
+  const normalized = type === 'videocall' ? 'call' : type;
+  const labelTitle = normalized === 'chat' ? 'Suara Notifikasi Chat' : 'Suara Panggilan (Call & Video Call)';
+  const list = getSoundLibrary(normalized);
+  const activeId = getSelectedSoundId(normalized);
   const items = [
     { id: 'default', name: 'Default Sistem HP', sub: 'Nada bawaan notifikasi / dering', isDefault: true },
     ...list
   ];
 
-  container.innerHTML = items.map(item => {
-    const isSelected = activeId === item.id;
-    return `
-      <button type="button" class="owner-account-item ${isSelected ? 'selected' : ''}" data-pick-sound="${escapeHtml(item.id)}" data-sound-type="${escapeHtml(type)}">
-        <span class="owner-account-left">
-          <span class="sound-icon-chip">${item.isDefault ? '🔔' : '🎵'}</span>
-          <span class="owner-account-meta">
-            <strong>${escapeHtml(item.name)}</strong>
-            <small>${escapeHtml(item.sub || 'Ketuk untuk memakai suara ini')}</small>
-          </span>
-        </span>
-        <span class="owner-account-badge">${isSelected ? 'Aktif ✓' : 'Pakai'}</span>
-      </button>
-    `;
-  }).join('');
+  openModal(labelTitle, `
+    <div class="modal-form">
+      <p class="modal-help">Ketuk salah satu suara di daftar untuk langsung memasangnya.</p>
+      <div class="owner-account-browser" style="max-height:300px">
+        ${items.map(item => {
+          const isSelected = activeId === item.id;
+          return `
+            <button type="button" class="owner-account-item ${isSelected ? 'selected' : ''}" data-choose-sound="${escapeHtml(item.id)}">
+              <span class="owner-account-left">
+                <span class="sound-icon-chip">${item.isDefault ? '🔔' : '🎵'}</span>
+                <span class="owner-account-meta">
+                  <strong>${escapeHtml(item.name)}</strong>
+                  <small>${escapeHtml(item.sub || 'Suara kustom')}</small>
+                </span>
+              </span>
+              <span class="owner-account-badge">${isSelected ? 'Terpasang ✓' : 'Pilih'}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn secondary" data-close-modal>Tutup</button>
+        <button type="button" id="modal-import-sound-btn" class="btn primary">＋ Impor Suara Baru</button>
+        <input id="modal-import-sound-file" type="file" accept="audio/*" hidden>
+      </div>
+    </div>
+  `, { focus: false });
 
-  container.querySelectorAll('[data-pick-sound]').forEach(btn => {
+  $('modal-import-sound-btn').addEventListener('click', () => $('modal-import-sound-file').click());
+  $('modal-import-sound-file').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    importCustomSoundFile(normalized, file, () => {
+      closeModal();
+      openSoundPickerModal(normalized);
+    });
+    e.target.value = '';
+  });
+
+  $('modal-card').querySelectorAll('[data-choose-sound]').forEach(btn => {
     btn.addEventListener('click', () => {
-      const sid = btn.dataset.pickSound;
-      saveLocalPrefs({ [`selectedSoundId_${type}`]: sid });
-      renderSoundListBrowser(type);
-      const chosen = sid === 'default' ? null : getSoundLibrary(type).find(x => x.id === sid);
-      playSoundAssetOrTone(type, chosen, false);
-      toast(`Suara ${type} diatur ke: ${chosen ? chosen.name : 'Default Sistem HP'}`, 'success');
+      const sid = btn.dataset.chooseSound;
+      saveLocalPrefs({ [`selectedSoundId_${normalized}`]: sid });
+      const chosen = sid === 'default' ? null : getSoundLibrary(normalized).find(x => x.id === sid);
+      playSoundAssetOrTone(normalized, chosen, false);
+      closeModal();
+      renderSettings();
+      toast(`${labelTitle}: ${chosen ? chosen.name : 'Default Sistem HP'}`, 'success');
     });
   });
 }
 
-async function importCustomSoundFile(type, file) {
+async function importCustomSoundFile(type, file, onDone = null) {
+  const normalized = type === 'videocall' ? 'call' : type;
   if (!file) return;
   if (file.size > 4 * 1024 * 1024) {
     return toast('Ukuran file suara maksimal 4 MB.', 'error');
@@ -3081,16 +3238,17 @@ async function importCustomSoundFile(type, file) {
   reader.onload = () => {
     const dataUrl = reader.result;
     const cleanName = (file.name || `suara-${Date.now()}`).replace(/\.[a-z0-9]+$/i, '').slice(0, 36);
-    const id = `${type}-${Date.now()}`;
-    const existing = getSoundLibrary(type);
+    const id = `${normalized}-${Date.now()}`;
+    const existing = getSoundLibrary(normalized);
     const nextList = [{ id, name: cleanName, sub: file.name, dataUrl }, ...existing];
     saveLocalPrefs({
-      [`soundLibrary_${type}`]: nextList,
-      [`selectedSoundId_${type}`]: id
+      [`soundLibrary_${normalized}`]: nextList,
+      [`selectedSoundId_${normalized}`]: id
     });
-    renderSoundListBrowser(type);
-    playSoundAssetOrTone(type, nextList[0], false);
+    playSoundAssetOrTone(normalized, nextList[0], false);
+    renderSettings();
     toast(`Suara "${cleanName}" berhasil diimpor & dipasang.`, 'success');
+    if (typeof onDone === 'function') onDone();
   };
   reader.readAsDataURL(file);
 }
@@ -3259,6 +3417,8 @@ function renderSettings() {
   const dark = document.body.dataset.mode === 'dark';
   const prefs = getLocalPrefs();
   const statusPrivacyMode = prefs.statusPrivacyMode || 'all';
+  const activeChatSound = getActiveCustomSound('chat');
+  const activeCallSound = getActiveCustomSound('call');
 
   $('settings-content').innerHTML = `
     <section class="settings-card">
@@ -3276,7 +3436,7 @@ function renderSettings() {
 
     <section class="settings-card">
       <h3>Suara & Notifikasi</h3>
-      <p class="modal-help" style="margin-bottom:10px">Impor suara kustom lalu ketuk nama suara di daftar untuk langsung memakainya. Item pertama selalu <strong>Default Sistem HP</strong>.</p>
+      <p class="modal-help" style="margin-bottom:10px">Ketuk pilihan suara untuk membuka daftar suara yang tersedia lalu pilih untuk memasangnya.</p>
       <div class="settings-row">
         <div><strong>Tes notifikasi sistem HP</strong><small>Cek tampilan notif, avatar, dan suara.</small></div>
         <button type="button" id="test-system-notif" class="btn primary small">Tes Notif</button>
@@ -3286,35 +3446,44 @@ function renderSettings() {
         <input id="mute-all-chat-sound" class="switch" type="checkbox" ${prefs.muteAllChatSounds ? 'checked' : ''}>
       </div>
       <div class="settings-row">
-        <div><strong>Bisukan notifikasi panggilan masuk</strong><small>Senyapkan notifikasi telepon & video call masuk.</small></div>
+        <div><strong>Bisukan notifikasi panggilan masuk</strong><small>Senyapkan notifikasi voice call & video call masuk.</small></div>
         <input id="mute-all-call-sound" class="switch" type="checkbox" ${prefs.muteAllCallSounds ? 'checked' : ''}>
       </div>
 
       <div style="margin-top:14px">
-        <div class="settings-row" style="padding:6px 0">
-          <div><strong>Suara Notifikasi Chat</strong><small>Ketuk suara di bawah untuk memakai.</small></div>
+        <div class="settings-row" style="padding:4px 0 8px">
+          <div><strong>Suara Notifikasi Chat</strong><small>Dipakai saat pesan baru masuk.</small></div>
           <button type="button" id="import-sound-chat-btn" class="btn secondary small">＋ Impor</button>
           <input id="import-sound-chat-file" type="file" accept="audio/*" hidden>
         </div>
-        <div id="sound-browser-chat" class="owner-account-browser"></div>
+        <button type="button" id="open-sound-picker-chat" class="sound-picker-trigger">
+          <span class="owner-account-left">
+            <span class="sound-icon-chip">${activeChatSound ? '🎵' : '🔔'}</span>
+            <span class="owner-account-meta">
+              <strong>${escapeHtml(activeChatSound ? activeChatSound.name : 'Default Sistem HP')}</strong>
+              <small>Ketuk untuk pilih dari ${getSoundLibrary('chat').length + 1} daftar suara</small>
+            </span>
+          </span>
+          <span class="owner-account-badge">Ganti ▾</span>
+        </button>
       </div>
 
       <div style="margin-top:14px">
-        <div class="settings-row" style="padding:6px 0">
-          <div><strong>Suara Dering Panggilan (Call)</strong><small>Ketuk suara di bawah untuk memakai.</small></div>
+        <div class="settings-row" style="padding:4px 0 8px">
+          <div><strong>Suara Panggilan (Call & Video Call)</strong><small>Berlaku untuk voice call dan video call.</small></div>
           <button type="button" id="import-sound-call-btn" class="btn secondary small">＋ Impor</button>
           <input id="import-sound-call-file" type="file" accept="audio/*" hidden>
         </div>
-        <div id="sound-browser-call" class="owner-account-browser"></div>
-      </div>
-
-      <div style="margin-top:14px">
-        <div class="settings-row" style="padding:6px 0">
-          <div><strong>Suara Dering Video Call</strong><small>Ketuk suara di bawah untuk memakai.</small></div>
-          <button type="button" id="import-sound-vidcall-btn" class="btn secondary small">＋ Impor</button>
-          <input id="import-sound-vidcall-file" type="file" accept="audio/*" hidden>
-        </div>
-        <div id="sound-browser-videocall" class="owner-account-browser"></div>
+        <button type="button" id="open-sound-picker-call" class="sound-picker-trigger">
+          <span class="owner-account-left">
+            <span class="sound-icon-chip">${activeCallSound ? '🎵' : '🔔'}</span>
+            <span class="owner-account-meta">
+              <strong>${escapeHtml(activeCallSound ? activeCallSound.name : 'Default Sistem HP')}</strong>
+              <small>Ketuk untuk pilih dari ${getSoundLibrary('call').length + 1} daftar suara</small>
+            </span>
+          </span>
+          <span class="owner-account-badge">Ganti ▾</span>
+        </button>
       </div>
     </section>
 
@@ -3431,14 +3600,21 @@ function renderSettings() {
   $('mute-all-chat-sound').addEventListener('change', e => saveLocalPrefs({ muteAllChatSounds: e.target.checked }));
   $('mute-all-call-sound').addEventListener('change', e => saveLocalPrefs({ muteAllCallSounds: e.target.checked }));
 
-  ['chat', 'call', 'videocall'].forEach(type => {
-    renderSoundListBrowser(type);
-    $(`import-sound-${type}-btn`)?.addEventListener('click', () => $(`import-sound-${type}-file`)?.click());
-    $(`import-sound-${type}-file`)?.addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      if (file) importCustomSoundFile(type, file);
-      e.target.value = '';
-    });
+  $('open-sound-picker-chat')?.addEventListener('click', () => openSoundPickerModal('chat'));
+  $('open-sound-picker-call')?.addEventListener('click', () => openSoundPickerModal('call'));
+
+  $('import-sound-chat-btn')?.addEventListener('click', () => $('import-sound-chat-file')?.click());
+  $('import-sound-chat-file')?.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (file) importCustomSoundFile('chat', file);
+    e.target.value = '';
+  });
+
+  $('import-sound-call-btn')?.addEventListener('click', () => $('import-sound-call-file')?.click());
+  $('import-sound-call-file')?.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (file) importCustomSoundFile('call', file);
+    e.target.value = '';
   });
 
   renderStatusAudienceBrowser();
@@ -3523,6 +3699,7 @@ async function createAccount(e) {
    MENU AKSI PESAN
    ============================================================================ */
 async function toggleReaction(messageId, emoji) {
+  if (String(messageId).startsWith('pending-')) return;
   const existing = currentMessages.length ? await supabase.from('message_reactions').select('id').eq('message_id', messageId).eq('user_id', me.id).eq('emoji', emoji).maybeSingle() : { data: null };
   if (existing.data?.id) { const { error } = await supabase.from('message_reactions').delete().eq('id', existing.data.id); if (error) toast(error.message, 'error'); }
   else { const { error } = await supabase.from('message_reactions').insert({ message_id: messageId, user_id: me.id, emoji }); if (error) toast(error.message, 'error'); }
@@ -3539,13 +3716,14 @@ function messageActionMenu(messageId, x, y) {
 
   const rawText = (msg.body || msg.caption || '').replace(/^\[STATUS_REPLY:([^\]]+)\]\n/, '');
   const canCopy = Boolean(rawText && !msg.deleted_at);
+  const isPending = Boolean(msg._pending);
 
   menu.innerHTML = `
-    <div class="emoji-picker">${['❤️','😂','😮','😢','👍','🔥'].map(e => `<button data-menu-emoji="${e}">${e}</button>`).join('')}</div>
-    <button data-action="reply">Balas</button>
+    ${!isPending ? `<div class="emoji-picker">${['❤️','😂','😮','😢','👍','🔥'].map(e => `<button data-menu-emoji="${e}">${e}</button>`).join('')}</div>` : ''}
+    ${!isPending ? '<button data-action="reply">Balas</button>' : ''}
     ${canCopy ? '<button data-action="copy">Salin teks</button>' : ''}
-    ${msg.sender_id === me.id && !msg.deleted_at && msg.kind === 'text' ? '<button data-action="edit">Edit pesan</button>' : ''}
-    ${msg.sender_id === me.id && !msg.deleted_at ? '<button data-action="delete">Hapus untuk semua</button>' : ''}
+    ${!isPending && msg.sender_id === me.id && !msg.deleted_at && msg.kind === 'text' ? '<button data-action="edit">Edit pesan</button>' : ''}
+    ${msg.sender_id === me.id && !msg.deleted_at ? '<button data-action="delete">Hapus</button>' : ''}
   `;
   document.body.appendChild(menu);
 
@@ -3580,6 +3758,12 @@ function editMessage(msg) {
   $('save-edit-message').addEventListener('click', async () => { const body = $('edit-message-value').value.trim(); if (!body) return toast('Pesan tidak boleh kosong.', 'error'); const { error } = await supabase.from('messages').update({ body, edited_at: new Date().toISOString() }).eq('id', msg.id).eq('sender_id', me.id); if (error) toast(error.message, 'error'); else { closeModal(); toast('Pesan diedit.'); await renderMessages(false, true); } });
 }
 async function deleteMessage(msg) {
+  if (msg._pending) {
+    pendingMessages = pendingMessages.filter(p => p.id !== msg.id);
+    await renderMessages(false, true);
+    toast('Pesan tertunda dibatalkan.');
+    return;
+  }
   if (!confirm('Hapus pesan ini untuk semua orang?')) return;
   const { error } = await supabase.from('messages').update({ deleted_at: new Date().toISOString(), body: '', caption: '' }).eq('id', msg.id).eq('sender_id', me.id);
   if (error) toast(error.message, 'error'); else { toast('Pesan dihapus.'); await renderMessages(false, true); }
@@ -3742,7 +3926,6 @@ async function toggleScreenShare() {
     const screenTrack = displayStream.getVideoTracks()[0];
     if (!screenTrack) throw new Error('Track layar tidak ditemukan.');
 
-    // Hentikan track kamera lama jika ada agar tidak tumpang tindih
     for (const oldCam of (activeCall.localStream?.getVideoTracks() || [])) {
       activeCall.localStream.removeTrack(oldCam);
       try { oldCam.stop(); } catch {}
@@ -3765,7 +3948,6 @@ async function toggleScreenShare() {
       await sendCallSignal('offer', offer);
     }
 
-    // Tutup media sekali lihat yang sedang dibuka agar tidak bocor saat berbagi layar
     if (activeLightboxState?.isViewOnce) {
       activeLightboxState.maskViewOnce?.('Layar ditutup saat berbagi layar', 'Tidak dapat menampilkan media sekali lihat saat berbagi layar aktif.');
     }
@@ -3860,7 +4042,7 @@ async function showIncomingCall(call) {
   $('incoming-call').classList.remove('hidden');
 
   if (document.visibilityState === 'visible') {
-    startCallRingtone(isVideo);
+    startCallRingtone();
   } else {
     showSystemCallNotification(friend, call);
   }
@@ -4434,7 +4616,6 @@ function bindEvents() {
   $('message-input').addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit(); }
   });
-  // Cegah tombol kirim mencuri fokus sehingga keyboard HP tetap berdiri
   $('composer').querySelector('button[type="submit"]')?.addEventListener('pointerdown', e => {
     e.preventDefault();
   });

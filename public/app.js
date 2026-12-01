@@ -27,8 +27,11 @@ const SVG_MIC = `<svg class="ui-svg" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 
 const SVG_SEND = `<svg class="ui-svg" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`;
 const SVG_PHONE = `<svg class="ui-svg" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>`;
 const SVG_VIDEO = `<svg class="ui-svg" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>`;
+const SVG_GALLERY = `<svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
+const SVG_CLIP = `<svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`;
 
 let supabase;
+let publicSupabaseConfig = { url: '', key: '' };
 let session;
 let me;
 let profile;
@@ -61,6 +64,7 @@ let focusHandler = null;
 let activeView = 'chats';
 let friendRequestRows = [];
 let stickerItems = [];
+let stickerPacks = [];
 let lastTypingAt = 0;
 let statusViewerState = null;
 let activeLightboxState = null;
@@ -93,14 +97,17 @@ const THEMES = [
 ];
 
 /* ============================================================================
-   THEME & MOBILE VIEWPORT FIX STYLES (ANTI KOTAK PUTIH + CHAT ANTI KEHALANG)
+   THEME, SCROLL & VIEWPORT FIX STYLES
    ============================================================================ */
 function ensureResponsiveThemeStyles() {
   if (document.getElementById('putxz-theme-viewport-fix')) return;
   const style = document.createElement('style');
   style.id = 'putxz-theme-viewport-fix';
   style.textContent = `
-    /* Pastikan semua select & input mengikuti tema aktif, tidak pernah kotak putih */
+    html, body {
+      overscroll-behavior-y: none;
+    }
+
     .field-select,
     select.field-select {
       appearance: none;
@@ -120,7 +127,6 @@ function ensureResponsiveThemeStyles() {
       color: var(--text, #f5f5f7);
     }
 
-    /* Daftar akun Owner Panel yang selaras dengan 12 tema */
     .owner-account-browser {
       display: flex;
       flex-direction: column;
@@ -146,10 +152,6 @@ function ensureResponsiveThemeStyles() {
       color: var(--text, inherit);
       border: 1px solid var(--border, rgba(128,128,128,0.18));
       cursor: pointer;
-      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
-    }
-    .owner-account-item:hover {
-      border-color: var(--accent, #7c4dff);
     }
     .owner-account-item.selected {
       border-color: var(--accent, #7c4dff);
@@ -198,26 +200,47 @@ function ensureResponsiveThemeStyles() {
       border-color: var(--accent, #7c4dff);
     }
 
-    /* Fix layar chat & shell HP agar tidak kehalang URL bar / status bar / navbar HP */
+    /* Fix scroll untuk semua halaman di #app-shell (Pengaturan, Chat, Status, Riwayat Call) */
     #app-shell {
-      position: fixed;
-      inset: 0;
-      top: var(--vvt, 0px);
-      height: var(--vvh, 100dvh);
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      box-sizing: border-box;
+      position: fixed !important;
+      inset: 0 !important;
+      top: var(--vvt, 0px) !important;
+      height: var(--vvh, 100dvh) !important;
+      max-height: var(--vvh, 100dvh) !important;
+      display: flex !important;
+      flex-direction: column !important;
+      overflow: hidden !important;
+      box-sizing: border-box !important;
     }
     #app-shell .topbar {
       padding-top: max(10px, env(safe-area-inset-top, 10px));
-      flex-shrink: 0;
+      flex-shrink: 0 !important;
+    }
+    #app-shell > main,
+    #app-shell .views,
+    #app-shell .app-main {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      display: flex !important;
+      flex-direction: column !important;
+      overflow: hidden !important;
+    }
+    #app-shell .view {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-y: contain;
+      padding-bottom: 32px !important;
     }
     #app-shell .bottom-nav {
       padding-bottom: max(8px, env(safe-area-inset-bottom, 8px));
-      flex-shrink: 0;
+      flex-shrink: 0 !important;
+      z-index: 15;
     }
 
+    /* Fix layar chat HP agar tidak kehalang */
     #chat-screen {
       position: fixed !important;
       left: 0 !important;
@@ -248,7 +271,8 @@ function ensureResponsiveThemeStyles() {
       flex: 1 1 auto !important;
       min-height: 0 !important;
       overflow-y: auto !important;
-      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-y: contain;
       padding-bottom: 14px !important;
     }
     #chat-screen #reply-bar,
@@ -260,6 +284,160 @@ function ensureResponsiveThemeStyles() {
       flex-shrink: 0 !important;
       padding-bottom: max(10px, env(safe-area-inset-bottom, 10px)) !important;
       z-index: 12;
+    }
+
+    /* Telegram-style Bottom Sticker Drawer */
+    .sticker-drawer {
+      flex-shrink: 0;
+      height: min(46vh, 360px);
+      display: flex;
+      flex-direction: column;
+      background: var(--surface, #17161e);
+      border-top: 1px solid var(--border, rgba(255,255,255,0.12));
+      padding-bottom: max(8px, env(safe-area-inset-bottom, 8px));
+      z-index: 14;
+      user-select: none;
+    }
+    .sticker-drawer.hidden {
+      display: none !important;
+    }
+    .sticker-pack-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border, rgba(255,255,255,0.08));
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+    .sticker-pack-bar::-webkit-scrollbar {
+      display: none;
+    }
+    .sticker-tab-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted, #9a96a6);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      cursor: pointer;
+      padding: 4px;
+    }
+    .sticker-tab-btn.active {
+      background: var(--surface-2, rgba(128,128,128,0.18));
+      color: var(--text, #fff);
+      border-color: var(--border, rgba(255,255,255,0.14));
+    }
+    .sticker-tab-btn img {
+      width: 26px;
+      height: 26px;
+      object-fit: contain;
+    }
+    .sticker-bar-actions {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .sticker-drawer-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 8px 10px 14px;
+    }
+    .sticker-section {
+      margin-bottom: 14px;
+    }
+    .sticker-section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--muted, #a19db0);
+      padding: 4px 2px 8px;
+    }
+    .sticker-tg-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .sticker-tg-cell {
+      aspect-ratio: 1 / 1;
+      border-radius: 12px;
+      border: none;
+      background: transparent;
+      padding: 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.12s ease;
+    }
+    .sticker-tg-cell:active {
+      transform: scale(0.92);
+      background: var(--surface-2, rgba(128,128,128,0.18));
+    }
+    .sticker-tg-cell img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .sticker-create-tile {
+      background: var(--surface-2, rgba(128,128,128,0.16));
+      border: 1px dashed var(--border, rgba(255,255,255,0.2));
+      color: var(--text, #fff);
+      gap: 3px;
+      font-size: 0.72rem;
+      font-weight: 600;
+    }
+
+    /* Proteksi Anti-Screenshot View Once */
+    .view-once-shield {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: none;
+    }
+    .view-once-curtain {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-align: center;
+      padding: 24px;
+      background: rgba(12, 11, 18, 0.94);
+      color: #fff;
+      z-index: 4;
+      cursor: pointer;
+    }
+    .view-once-curtain.hidden {
+      display: none !important;
+    }
+    .view-once-canvas {
+      max-width: 100%;
+      max-height: 76vh;
+      border-radius: 14px;
+      pointer-events: none;
+      user-select: none;
+      -webkit-touch-callout: none;
     }
   `;
   document.head.appendChild(style);
@@ -286,10 +464,20 @@ function setChatMetaFlag(key, friendId, value) {
   saveLocalPrefs({ [key]: map });
 }
 
+function getRecentStickerIds() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(`putxz-recent-stickers-${me?.id || 'guest'}`) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch { return []; }
+}
+function pushRecentStickerId(stickerId) {
+  if (!stickerId) return;
+  const next = [stickerId, ...getRecentStickerIds().filter(id => id !== stickerId)].slice(0, 14);
+  localStorage.setItem(`putxz-recent-stickers-${me?.id || 'guest'}`, JSON.stringify(next));
+}
+
 /* ============================================================================
    ANTI-NOISE & ANTI-LEAK MIC PIPELINE (CALL + VOICE NOTE)
-   Memfilter getaran tangan memegang HP (<165Hz), mematikan AGC berlebih,
-   dan memutus suara latar otomatis saat user tidak berbicara (Noise Gate).
    ============================================================================ */
 const RAW_MIC_CONSTRAINTS = {
   echoCancellation: { ideal: true },
@@ -315,19 +503,16 @@ function createCleanMicPipeline(rawStream) {
 
   const source = ctx.createMediaStreamSource(rawStream);
 
-  // 1. High-pass filter: potong suara gesekan tangan & getaran pegang HP (< 165 Hz)
   const highPass = ctx.createBiquadFilter();
   highPass.type = 'highpass';
   highPass.frequency.value = 165;
   highPass.Q.value = 0.85;
 
-  // 2. Low-pass filter: potong desis frekuensi tinggi (> 7200 Hz)
   const lowPass = ctx.createBiquadFilter();
   lowPass.type = 'lowpass';
   lowPass.frequency.value = 7200;
   lowPass.Q.value = 0.7;
 
-  // 3. Compressor lembut agar suara bicara tetap stabil tanpa AGC kasar
   const compressor = ctx.createDynamicsCompressor();
   compressor.threshold.value = -24;
   compressor.knee.value = 18;
@@ -335,7 +520,6 @@ function createCleanMicPipeline(rawStream) {
   compressor.attack.value = 0.008;
   compressor.release.value = 0.18;
 
-  // 4. Analyser + Noise Gate: redam otomatis saat diam / cuma pegang HP
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 512;
   analyser.smoothingTimeConstant = 0.4;
@@ -353,8 +537,8 @@ function createCleanMicPipeline(rawStream) {
   compressor.connect(destination);
 
   const dataArray = new Float32Array(analyser.fftSize);
-  const OPEN_THRESHOLD = 0.016;  // Ambang suara bicara manusia
-  const CLOSE_THRESHOLD = 0.011; // Hysteresis agar kata tidak terputus-putus
+  const OPEN_THRESHOLD = 0.016;
+  const CLOSE_THRESHOLD = 0.011;
   const HOLD_MS = 270;
   let lastSpeechAt = 0;
   let gateOpen = false;
@@ -399,7 +583,7 @@ function createCleanMicPipeline(rawStream) {
 }
 
 /* ============================================================================
-   SOUND ENGINE
+   SOUND ENGINE (HANYA UNTUK PREVIEW DI PENGATURAN & FALLBACK NON-NOTIF)
    ============================================================================ */
 function playSynthTone(type = 'chat') {
   try {
@@ -483,8 +667,94 @@ function stopCallRingtone() {
 }
 
 /* ============================================================================
-   SYSTEM NOTIFICATIONS
+   SYSTEM NOTIFICATIONS (AVATAR PNG TAJAM, CHANNEL NOTIF HP, BALAS BACKGROUND)
    ============================================================================ */
+let cachedBadgePng = null;
+function buildNotificationBadgePng() {
+  if (cachedBadgePng) return cachedBadgePng;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 96;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(14, 18, 68, 52, 16);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(28, 70);
+    ctx.lineTo(22, 84);
+    ctx.lineTo(44, 70);
+    ctx.closePath();
+    ctx.fill();
+    cachedBadgePng = canvas.toDataURL('image/png');
+    return cachedBadgePng;
+  } catch {
+    return '/icon.svg';
+  }
+}
+
+async function buildNotificationAvatarPng(person) {
+  const name = person?.display_name || person?.username || 'P';
+  const letter = initials(name);
+  const avatarUrl = person?.avatar_path && supabase
+    ? supabase.storage.from('avatars').getPublicUrl(person.avatar_path).data.publicUrl
+    : null;
+
+  const drawFallback = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 192;
+    canvas.height = 192;
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 192, 192);
+    grad.addColorStop(0, '#7c4dff');
+    grad.addColorStop(1, '#ec4899');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(96, 96, 96, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 84px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(letter, 96, 102);
+    return canvas.toDataURL('image/png');
+  };
+
+  if (!avatarUrl) return drawFallback();
+
+  return await new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timer = setTimeout(() => resolve(avatarUrl), 1800);
+    img.onload = () => {
+      clearTimeout(timer);
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 192;
+        canvas.height = 192;
+        const ctx = canvas.getContext('2d');
+        ctx.beginPath();
+        ctx.arc(96, 96, 96, 0, Math.PI * 2);
+        ctx.closePath();
+        ctx.clip();
+        const scale = Math.max(192 / img.width, 192 / img.height);
+        const w = img.width * scale;
+        const h = img.height * scale;
+        ctx.drawImage(img, (192 - w) / 2, (192 - h) / 2, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      } catch {
+        resolve(avatarUrl);
+      }
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      resolve(drawFallback());
+    };
+    img.src = avatarUrl;
+  });
+}
+
 async function requestNotificationPermissionIfNeeded() {
   if ('Notification' in window && Notification.permission === 'default') {
     try { await Notification.requestPermission(); } catch {}
@@ -495,46 +765,98 @@ async function showSystemChatNotification(sender, message) {
   const mutedChats = getChatMetaMap('mutedChats');
   if (mutedChats[sender.id]) return;
 
-  playNotificationSound('chat');
-  const preview = formatPreview(message);
+  const prefs = getLocalPrefs();
+  const muteAll = Boolean(prefs.muteAllChatSounds);
 
+  // Gunakan channel notifikasi sistem HP secara eksklusif agar memakai volume Notifikasi HP & tidak tabrakan suara!
   if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
     try {
       const reg = await navigator.serviceWorker.ready;
+      const { data: { session: currentSess } } = await supabase.auth.getSession();
+      const avatarPng = await buildNotificationAvatarPng(sender);
+      const badgePng = buildNotificationBadgePng();
+      const preview = formatPreview(message);
+
+      let previewImage = undefined;
+      if (message.kind === 'image' && message.media_path && !message.is_view_once) {
+        previewImage = await getSignedMedia(message.media_path, 'chat-media') || undefined;
+      }
+
       await reg.showNotification(sender.display_name, {
         body: preview,
-        icon: '/icon.svg',
-        badge: '/icon.svg',
-        tag: `chat-${sender.id}`,
+        icon: avatarPng,
+        badge: badgePng,
+        image: previewImage,
+        tag: `putxz-chat-${sender.id}`,
         renotify: true,
-        vibrate: [140, 60, 140],
-        data: { kind: 'chat', senderId: sender.id },
+        silent: muteAll,
+        timestamp: message.created_at ? new Date(message.created_at).getTime() : Date.now(),
+        vibrate: muteAll ? undefined : [150, 70, 150],
+        data: {
+          kind: 'chat',
+          senderId: sender.id,
+          conversationId: message.conversation_id,
+          userId: me.id,
+          supabaseUrl: publicSupabaseConfig.url,
+          publishableKey: publicSupabaseConfig.key,
+          accessToken: currentSess?.access_token || ''
+        },
         actions: [
-          { action: 'reply', type: 'text', title: 'Balas', placeholder: 'Tulis balasan...' }
+          { action: 'reply', type: 'text', title: 'Balas', placeholder: `Balas ${sender.display_name}...` },
+          { action: 'mark_read', title: 'Tandai dibaca' }
         ]
       });
-    } catch (e) { console.debug('SW notif chat:', e); }
+      return;
+    } catch (e) {
+      console.debug('SW notif chat:', e);
+    }
   }
+
+  // Fallback jika izin notifikasi browser belum diaktifkan
+  if (!muteAll) playNotificationSound('chat');
 }
 
 async function showSystemCallNotification(caller, call) {
+  const prefs = getLocalPrefs();
+  const muteAll = Boolean(prefs.muteAllCallSounds);
+
   if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
     try {
       const reg = await navigator.serviceWorker.ready;
-      await reg.showNotification(`${caller.display_name} menelepon…`, {
+      const { data: { session: currentSess } } = await supabase.auth.getSession();
+      const avatarPng = await buildNotificationAvatarPng(caller);
+      const badgePng = buildNotificationBadgePng();
+
+      await reg.showNotification(caller.display_name, {
         body: call.kind === 'video' ? 'Panggilan video masuk · Putxz Chat' : 'Panggilan suara masuk · Putxz Chat',
-        icon: '/icon.svg',
-        badge: '/icon.svg',
-        tag: `call-${call.id}`,
+        icon: avatarPng,
+        badge: badgePng,
+        tag: `putxz-call-${call.id}`,
         requireInteraction: true,
-        vibrate: [300, 150, 300, 150, 300],
-        data: { kind: 'call', callId: call.id, callerId: caller.id },
+        renotify: true,
+        silent: muteAll,
+        vibrate: muteAll ? undefined : [320, 140, 320, 140, 320],
+        data: {
+          kind: 'call',
+          callId: call.id,
+          callerId: caller.id,
+          supabaseUrl: publicSupabaseConfig.url,
+          publishableKey: publicSupabaseConfig.key,
+          accessToken: currentSess?.access_token || ''
+        },
         actions: [
           { action: 'accept_call', title: 'Angkat' },
           { action: 'decline_call', title: 'Tolak' }
         ]
       });
-    } catch (e) { console.debug('SW notif call:', e); }
+      return;
+    } catch (e) {
+      console.debug('SW notif call:', e);
+    }
+  }
+
+  if (document.visibilityState === 'visible') {
+    startCallRingtone();
   }
 }
 
@@ -577,6 +899,11 @@ function setupBackNavigationGuard() {
     }
     if (!$('status-viewer-overlay').classList.contains('hidden')) {
       closeWaStatusViewer();
+      history.pushState({ screen: currentChat ? 'chat' : 'home' }, '');
+      return;
+    }
+    if ($('sticker-drawer') && !$('sticker-drawer').classList.contains('hidden')) {
+      closeStickerDrawer();
       history.pushState({ screen: currentChat ? 'chat' : 'home' }, '');
       return;
     }
@@ -644,7 +971,11 @@ function showScreen(name) {
 function setView(view) {
   activeView = view;
   document.querySelectorAll('.nav-item').forEach(btn => btn.classList.toggle('active', btn.dataset.view === view));
-  document.querySelectorAll('.view').forEach(section => section.classList.toggle('active-view', section.id === `view-${view}`));
+  document.querySelectorAll('.view').forEach(section => {
+    const isTarget = section.id === `view-${view}`;
+    section.classList.toggle('active-view', isTarget);
+    if (isTarget) section.scrollTop = 0;
+  });
   const titles = { chats:'Your Chats', status:'Status', calls:'Riwayat Call', settings:'Pengaturan' };
   $('top-title').textContent = titles[view] || 'Your Chats';
   if (view === 'status') loadStatuses();
@@ -687,6 +1018,7 @@ async function loadConfig() {
   const response = await fetch('/api/config', { cache: 'no-store' });
   const config = await response.json().catch(() => ({}));
   if (!response.ok || !config.supabaseUrl || !config.publishableKey) throw new Error(config.error || 'Konfigurasi Supabase belum ada di Vercel.');
+  publicSupabaseConfig = { url: config.supabaseUrl, key: config.publishableKey };
   supabase = createClient(config.supabaseUrl, config.publishableKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
   });
@@ -1050,8 +1382,78 @@ function jumpToMessage(targetMessageId, statusSnippet = '') {
 }
 
 /* ============================================================================
-   RUANG CHAT
+   RUANG CHAT + PISAH TOMBOL GALERI & FILE
    ============================================================================ */
+function setupSplitAttachButtons() {
+  const attachBtn = $('attach-button');
+  if (!attachBtn || $('file-attach-button')) return;
+
+  attachBtn.innerHTML = SVG_GALLERY;
+  attachBtn.title = 'Kirim Foto / Video dari Galeri';
+  attachBtn.setAttribute('aria-label', 'Galeri');
+
+  let galleryInput = $('gallery-input');
+  if (!galleryInput) {
+    galleryInput = document.createElement('input');
+    galleryInput.id = 'gallery-input';
+    galleryInput.type = 'file';
+    galleryInput.accept = 'image/*,video/*';
+    galleryInput.hidden = true;
+    document.body.appendChild(galleryInput);
+  }
+
+  let fileInput = $('file-input');
+  if (!fileInput) {
+    fileInput = document.createElement('input');
+    fileInput.id = 'file-input';
+    fileInput.type = 'file';
+    fileInput.accept = '.apk,.zip,.rar,.7z,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.json,.js,.html,.css,.mp3,.m4a,.ogg,.wav,.opus,.aac,.flac,audio/*,application/octet-stream,application/vnd.android.package-archive,application/pdf,application/zip';
+    fileInput.hidden = true;
+    document.body.appendChild(fileInput);
+  }
+
+  const fileBtn = document.createElement('button');
+  fileBtn.type = 'button';
+  fileBtn.id = 'file-attach-button';
+  fileBtn.className = attachBtn.className;
+  fileBtn.innerHTML = SVG_CLIP;
+  fileBtn.title = 'Kirim Berkas, APK, Dokumen, atau Audio';
+  fileBtn.setAttribute('aria-label', 'Berkas');
+  attachBtn.insertAdjacentElement('afterend', fileBtn);
+
+  attachBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    galleryInput.click();
+  }, true);
+
+  fileBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    fileInput.click();
+  });
+
+  galleryInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (file) showMediaCaptionDialog(file);
+    e.target.value = '';
+  });
+
+  fileInput.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const detected = detectMediaKindAndMime(file);
+    const uploadKind = detected.kind === 'audio' ? 'audio' : 'file';
+    try {
+      toast('Mengunggah berkas…');
+      await uploadChatFile(file, uploadKind);
+      toast(uploadKind === 'audio' ? 'Audio terkirim.' : 'Berkas terkirim.', 'success');
+    } catch (err) {
+      toast(err.message || 'Gagal mengirim berkas.', 'error');
+    }
+  });
+}
+
 async function openChat(friendId) {
   const friend = friends.find(f => f.id === friendId);
   if (!friend) return toast('Kalian harus berteman dulu.', 'error');
@@ -1062,6 +1464,7 @@ async function openChat(friendId) {
     currentConversationId = conversationId;
     replyTarget = null;
     inChatSearchQuery = '';
+    closeStickerDrawer();
     $('in-chat-search-bar').classList.add('hidden');
     $('in-chat-search-input').value = '';
     $('chat-avatar').innerHTML = avatarMarkup(friend).replace(/^<span class="avatar">|<\/span>$/g, '');
@@ -1096,6 +1499,7 @@ async function openChat(friendId) {
 }
 
 async function leaveChatScreen() {
+  closeStickerDrawer();
   if (recorder && recorder.state === 'recording') { recordingCanceled = true; recorder.stop(); }
   if (messageChannel) await supabase.removeChannel(messageChannel); messageChannel = null;
   if (typingChannel) await supabase.removeChannel(typingChannel); typingChannel = null;
@@ -1288,10 +1692,13 @@ async function renderMessages(scrollToBottom = true, preservePosition = false) {
   }
 }
 
+/* ============================================================================
+   LIGHTBOX & PROTEKSI ANTI-SCREENSHOT VIEW ONCE
+   ============================================================================ */
 function openMediaLightbox(msg, url, isViewOnce = false) {
   const rawName = msg.media_path ? msg.media_path.split('/').pop().replace(/^[0-9a-f-]{36}-/, '') : `putxz-${Date.now()}`;
-  $('lightbox-title').textContent = isViewOnce ? '① Media Sekali Lihat (Privasi)' : (msg.kind === 'video' ? 'Video' : 'Foto');
-  $('lightbox-subtitle').textContent = isViewOnce ? 'Otomatis tertutup jika keluar layar' : dateTimeLabel(msg.created_at);
+  $('lightbox-title').textContent = isViewOnce ? '① Sekali Lihat (Anti-Screenshot)' : (msg.kind === 'video' ? 'Video' : 'Foto');
+  $('lightbox-subtitle').textContent = isViewOnce ? 'Tahan layar dengan 1 jari untuk melihat' : dateTimeLabel(msg.created_at);
 
   const dlBtn = $('lightbox-download');
   if (isViewOnce) {
@@ -1304,14 +1711,113 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
   }
 
   const stage = $('lightbox-stage');
-  if (msg.kind === 'video') {
-    stage.innerHTML = `<video src="${escapeHtml(url)}" controls autoplay playsinline ${isViewOnce ? 'controlsList="nodownload"' : ''} oncontextmenu="return false"></video>`;
+  if (isViewOnce) {
+    stage.innerHTML = `
+      <div class="view-once-shield" id="view-once-shield">
+        <div class="view-once-curtain" id="view-once-curtain">
+          <div style="font-size:2rem">①</div>
+          <strong>Tahan layar dengan 1 jari untuk membuka</strong>
+          <small style="opacity:0.8">Otomatis tertutup & diblokir jika jari dilepas, disentuh 2+ jari, atau keluar layar.</small>
+        </div>
+        ${msg.kind === 'video'
+          ? `<video id="vo-video" src="${escapeHtml(url)}" playsinline muted loop controlsList="nodownload nofullscreen" style="max-width:100%;max-height:76vh;pointer-events:none;opacity:0"></video>`
+          : `<canvas id="vo-canvas" class="view-once-canvas" style="opacity:0"></canvas>`
+        }
+      </div>
+    `;
+
+    const shield = $('view-once-shield');
+    const curtain = $('view-once-curtain');
+    const voCanvas = $('vo-canvas');
+    const voVideo = $('vo-video');
+
+    if (voCanvas) {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const maxW = Math.min(window.innerWidth - 32, 900);
+        const maxH = Math.min(window.innerHeight * 0.72, 900);
+        const ratio = Math.min(maxW / img.width, maxH / img.height, 1);
+        voCanvas.width = Math.max(1, Math.round(img.width * ratio));
+        voCanvas.height = Math.max(1, Math.round(img.height * ratio));
+        const ctx = voCanvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, voCanvas.width, voCanvas.height);
+
+        // Watermark diagonal tipis anti-bocor
+        ctx.save();
+        ctx.globalAlpha = 0.16;
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 15px sans-serif';
+        ctx.rotate(-0.35);
+        const wm = `@${profile?.username || 'putxz'} · SEKALI LIHAT`;
+        for (let y = -voCanvas.height; y < voCanvas.height * 2; y += 95) {
+          for (let x = -voCanvas.width; x < voCanvas.width * 2; x += 240) {
+            ctx.fillText(wm, x, y);
+          }
+        }
+        ctx.restore();
+      };
+      img.src = url;
+    }
+
+    const hideContent = () => {
+      curtain.classList.remove('hidden');
+      if (voCanvas) voCanvas.style.opacity = '0';
+      if (voVideo) {
+        voVideo.style.opacity = '0';
+        try { voVideo.pause(); } catch {}
+      }
+    };
+
+    const revealContent = () => {
+      curtain.classList.add('hidden');
+      if (voCanvas) voCanvas.style.opacity = '1';
+      if (voVideo) {
+        voVideo.style.opacity = '1';
+        voVideo.muted = false;
+        voVideo.play().catch(() => {});
+      }
+    };
+
+    shield.addEventListener('touchstart', (e) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+        closeLightbox();
+        toast('Screenshot diblokir pada media sekali lihat.', 'error');
+        return;
+      }
+      revealContent();
+    }, { passive: false });
+
+    shield.addEventListener('touchmove', (e) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+        closeLightbox();
+        toast('Screenshot diblokir pada media sekali lihat.', 'error');
+      }
+    }, { passive: false });
+
+    shield.addEventListener('touchend', hideContent);
+    shield.addEventListener('touchcancel', () => closeLightbox());
+
+    shield.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') revealContent();
+    });
+    shield.addEventListener('pointerup', (e) => {
+      if (e.pointerType === 'mouse') hideContent();
+    });
+    shield.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      closeLightbox();
+    });
+  } else if (msg.kind === 'video') {
+    stage.innerHTML = `<video src="${escapeHtml(url)}" controls autoplay playsinline oncontextmenu="return false"></video>`;
   } else {
     stage.innerHTML = `<img src="${escapeHtml(url)}" alt="Media" draggable="false" oncontextmenu="return false">`;
   }
 
   const cap = $('lightbox-caption');
-  if (msg.caption) {
+  if (msg.caption && !isViewOnce) {
     cap.textContent = msg.caption;
     cap.classList.remove('hidden');
   } else {
@@ -1327,6 +1833,10 @@ function closeLightbox() {
   const stage = $('lightbox-stage');
   const vid = stage.querySelector('video');
   if (vid) { try { vid.pause(); vid.src = ''; } catch {} }
+  const cvs = stage.querySelector('canvas');
+  if (cvs) {
+    try { cvs.getContext('2d')?.clearRect(0, 0, cvs.width, cvs.height); } catch {}
+  }
   stage.innerHTML = '';
   activeLightboxState = null;
   $('media-lightbox').classList.add('hidden');
@@ -1340,6 +1850,11 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('blur', () => {
   if (activeLightboxState?.isViewOnce) {
+    closeLightbox();
+  }
+});
+window.addEventListener('keydown', (e) => {
+  if (activeLightboxState?.isViewOnce && (e.key === 'PrintScreen' || e.key === 'VolumeDown' || e.metaKey || e.ctrlKey)) {
     closeLightbox();
   }
 });
@@ -1397,7 +1912,7 @@ async function uploadChatFile(file, forcedKind = null, caption = '', isViewOnce 
 function showMediaCaptionDialog(file) {
   const detected = detectMediaKindAndMime(file);
   if (!['image', 'video'].includes(detected.kind)) {
-    uploadChatFile(file).then(() => toast('Berkas terkirim.', 'success')).catch(err => toast(err.message, 'error'));
+    uploadChatFile(file, 'file').then(() => toast('Berkas terkirim.', 'success')).catch(err => toast(err.message, 'error'));
     return;
   }
   const previewUrl = URL.createObjectURL(file);
@@ -1409,7 +1924,7 @@ function showMediaCaptionDialog(file) {
     <div class="modal-form">
       ${preview}
       <label class="view-once-toggle">
-        <span>① Sekali Lihat (hapus otomatis setelah dibuka)</span>
+        <span>① Sekali Lihat (anti-screenshot & hilang setelah dibuka)</span>
         <input id="media-view-once" class="switch" type="checkbox">
       </label>
       <label>Caption<textarea id="media-caption" class="field-textarea" maxlength="1000" placeholder="Tambahkan caption..."></textarea></label>
@@ -2213,31 +2728,250 @@ async function loadCallHistory() {
 }
 
 /* ============================================================================
-   STIKER
+   STIKER ALA TELEGRAM (TERAKHIR DIGUNAKAN + PEMISAHAN PER PAKET @NAMA)
    ============================================================================ */
 async function loadStickers() {
-  const { data: packs } = await supabase.from('sticker_packs').select('id,title,source,owner_id').order('created_at', { ascending:false });
-  const { data: items } = await supabase.from('sticker_items').select('id,pack_id,owner_id,storage_path,emoji').order('created_at', { ascending:true });
-  stickerItems = (items || []).map(item => ({ ...item, url: supabase.storage.from('stickers').getPublicUrl(item.storage_path).data.publicUrl, pack: (packs || []).find(p => p.id === item.pack_id) }));
+  const { data: packs } = await supabase.from('sticker_packs').select('id,title,source,owner_id,created_at').order('created_at', { ascending: false });
+  const { data: items } = await supabase.from('sticker_items').select('id,pack_id,owner_id,storage_path,emoji,created_at').order('created_at', { ascending: true });
+  stickerPacks = packs || [];
+  stickerItems = (items || []).map(item => ({
+    ...item,
+    url: supabase.storage.from('stickers').getPublicUrl(item.storage_path).data.publicUrl,
+    pack: stickerPacks.find(p => p.id === item.pack_id)
+  }));
 }
+
+function formatStickerPackDisplayName(pack) {
+  if (!pack) return 'Stiker Saya';
+  const rawTitle = String(pack.title || '').trim();
+  if (pack.source === 'telegram') {
+    if (!rawTitle) return '@telegram_stickers';
+    return rawTitle.startsWith('@') ? rawTitle : `@${rawTitle.replace(/\s+/g, '_')}`;
+  }
+  return rawTitle || 'Stiker Saya';
+}
+
+function ensureStickerDrawerElement() {
+  let drawer = $('sticker-drawer');
+  if (drawer) return drawer;
+  drawer = document.createElement('div');
+  drawer.id = 'sticker-drawer';
+  drawer.className = 'sticker-drawer hidden';
+  $('chat-screen').appendChild(drawer);
+  return drawer;
+}
+
+function closeStickerDrawer() {
+  const drawer = $('sticker-drawer');
+  if (drawer) drawer.classList.add('hidden');
+}
+
 function openStickerPicker() {
-  const mine = stickerItems.filter(s => s.owner_id === me.id || s.pack?.owner_id === me.id);
-  openModal('Stiker', `<div class="modal-form"><div class="sticker-grid">${mine.map(s => `<button class="sticker-choice" data-send-sticker="${s.id}"><img src="${escapeHtml(s.url)}" alt="Stiker"></button>`).join('') || '<p class="modal-help">Belum ada stiker. Tambahkan dari foto atau impor paket Telegram.</p>'}</div><div class="settings-actions"><button id="make-sticker-button" class="btn secondary">Buat dari foto</button><button id="import-sticker-button" class="btn primary">Impor Telegram</button></div></div>`);
-  $('modal-card').querySelectorAll('[data-send-sticker]').forEach(btn => btn.addEventListener('click', async () => { const item = stickerItems.find(s => s.id === btn.dataset.sendSticker); if (!item) return; try { await sendMessage({ kind:'sticker', media_path:item.storage_path, reply_to:replyTarget?.id || null }); closeModal(); } catch (e) { toast(e.message, 'error'); } }));
-  $('make-sticker-button').addEventListener('click', makeSticker);
-  $('import-sticker-button').addEventListener('click', importTelegramStickers);
+  const drawer = ensureStickerDrawerElement();
+  if (!drawer.classList.contains('hidden')) {
+    closeStickerDrawer();
+    return;
+  }
+
+  const mineItems = stickerItems.filter(s => s.owner_id === me.id || s.pack?.owner_id === me.id);
+  const byId = new Map(mineItems.map(s => [s.id, s]));
+  const recentIds = getRecentStickerIds();
+  const recentStickers = recentIds.map(id => byId.get(id)).filter(Boolean);
+
+  // Kelompokkan stiker berdasarkan paket (pack_id) secara terpisah
+  const packGroups = [];
+  const usedPackIds = new Set();
+
+  for (const pack of stickerPacks) {
+    const itemsInPack = mineItems.filter(s => s.pack_id === pack.id);
+    if (!itemsInPack.length) continue;
+    usedPackIds.add(pack.id);
+    packGroups.push({
+      id: pack.id,
+      title: formatStickerPackDisplayName(pack),
+      thumbUrl: itemsInPack[0].url,
+      items: itemsInPack
+    });
+  }
+
+  // Jika ada stiker tanpa pack_id yang cocok di stickerPacks
+  const ungrouped = mineItems.filter(s => !usedPackIds.has(s.pack_id));
+  if (ungrouped.length) {
+    packGroups.push({
+      id: 'custom-misc',
+      title: 'Stiker Saya',
+      thumbUrl: ungrouped[0].url,
+      items: ungrouped
+    });
+  }
+
+  drawer.innerHTML = `
+    <div class="sticker-pack-bar">
+      <button type="button" class="sticker-tab-btn active" data-sticker-jump="sec-recent" title="Terakhir Digunakan">🕒</button>
+      ${packGroups.map(g => `
+        <button type="button" class="sticker-tab-btn" data-sticker-jump="sec-pack-${escapeHtml(g.id)}" title="${escapeHtml(g.title)}">
+          <img src="${escapeHtml(g.thumbUrl)}" alt="${escapeHtml(g.title)}">
+        </button>
+      `).join('')}
+      <div class="sticker-bar-actions">
+        <button type="button" id="drawer-import-tg" class="btn secondary small" style="padding:5px 9px;font-size:0.75rem">＋ Impor Tele</button>
+        <button type="button" id="drawer-close-sticker" class="sticker-tab-btn" aria-label="Tutup">×</button>
+      </div>
+    </div>
+
+    <div class="sticker-drawer-body" id="sticker-drawer-body">
+      <div class="sticker-section" id="sec-recent">
+        <div class="sticker-section-head">
+          <span>Terakhir Digunakan</span>
+          <span style="font-size:0.72rem;opacity:0.75">${recentStickers.length} stiker</span>
+        </div>
+        <div class="sticker-tg-grid">
+          <button type="button" id="drawer-make-sticker" class="sticker-tg-cell sticker-create-tile">
+            <span style="font-size:1.25rem;line-height:1">＋</span>
+            <span>Buat</span>
+          </button>
+          ${recentStickers.map(s => `
+            <button type="button" class="sticker-tg-cell" data-send-sticker="${s.id}">
+              <img src="${escapeHtml(s.url)}" alt="Stiker" loading="lazy">
+            </button>
+          `).join('')}
+        </div>
+      </div>
+
+      ${packGroups.map(g => `
+        <div class="sticker-section" id="sec-pack-${escapeHtml(g.id)}">
+          <div class="sticker-section-head">
+            <span>${escapeHtml(g.title)}</span>
+            <span style="font-size:0.72rem;opacity:0.75">${g.items.length}</span>
+          </div>
+          <div class="sticker-tg-grid">
+            ${g.items.map(s => `
+              <button type="button" class="sticker-tg-cell" data-send-sticker="${s.id}">
+                <img src="${escapeHtml(s.url)}" alt="Stiker" loading="lazy">
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `).join('')}
+
+      ${!packGroups.length && !recentStickers.length ? `<p class="modal-help" style="text-align:center;padding:12px">Ketuk <b>Buat</b> untuk bikin stiker dari foto atau <b>＋ Impor Tele</b> untuk impor paket stiker Telegram.</p>` : ''}
+    </div>
+  `;
+
+  drawer.classList.remove('hidden');
+  history.pushState({ screen: 'stickers' }, '');
+  scrollMessagesToBottom(false);
+
+  $('drawer-close-sticker').addEventListener('click', closeStickerDrawer);
+  $('drawer-make-sticker').addEventListener('click', makeSticker);
+  $('drawer-import-tg').addEventListener('click', importTelegramStickers);
+
+  drawer.querySelectorAll('[data-sticker-jump]').forEach(tabBtn => {
+    tabBtn.addEventListener('click', () => {
+      drawer.querySelectorAll('[data-sticker-jump]').forEach(b => b.classList.remove('active'));
+      tabBtn.classList.add('active');
+      const target = document.getElementById(tabBtn.dataset.stickerJump);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+
+  drawer.querySelectorAll('[data-send-sticker]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const item = stickerItems.find(s => s.id === btn.dataset.sendSticker);
+      if (!item) return;
+      try {
+        pushRecentStickerId(item.id);
+        await sendMessage({ kind: 'sticker', media_path: item.storage_path, reply_to: replyTarget?.id || null });
+        closeStickerDrawer();
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    });
+  });
 }
+
 function makeSticker() {
-  openModal('Buat stiker dari foto', `<div class="modal-form"><label>Pilih foto<input id="sticker-photo" class="field-input" type="file" accept="image/png,image/jpeg,image/webp"></label><label>Label / tag stiker<input id="sticker-emoji" class="field-input" maxlength="16" value="Sticker"></label><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="save-sticker" class="btn primary">Simpan stiker</button></div></div>`);
-  $('save-sticker').addEventListener('click', async e => { const btn = e.currentTarget; setBusy(btn, true, 'Menyimpan…'); try { const file = $('sticker-photo').files[0]; if (!file) throw new Error('Pilih foto dulu.'); if (file.size > 2 * 1024 * 1024) throw new Error('Foto stiker maksimal 2 MB.'); const packId = crypto.randomUUID(); const { data: pack, error: packError } = await supabase.from('sticker_packs').insert({ id: packId, owner_id: me.id, title: 'Stiker saya', source: 'custom' }).select().single(); if (packError) throw packError; const ext = file.type === 'image/png' ? 'png' : file.type === 'image/jpeg' ? 'jpg' : 'webp'; const path = `${me.id}/${pack.id}/${crypto.randomUUID()}.${ext}`; const { error: upErr } = await supabase.storage.from('stickers').upload(path, file, { contentType: file.type }); if (upErr) throw upErr; const { error } = await supabase.from('sticker_items').insert({ pack_id: pack.id, owner_id: me.id, storage_path: path, emoji: $('sticker-emoji').value || 'Sticker' }); if (error) throw error; await loadStickers(); toast('Stiker tersimpan.', 'success'); openStickerPicker(); } catch (err) { toast(err.message, 'error'); setBusy(btn, false); } });
+  openModal('Buat stiker dari foto', `<div class="modal-form"><label>Pilih foto<input id="sticker-photo" class="field-input" type="file" accept="image/png,image/jpeg,image/webp"></label><label>Nama paket / label<input id="sticker-emoji" class="field-input" maxlength="24" value="Stiker Saya"></label><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="save-sticker" class="btn primary">Simpan stiker</button></div></div>`);
+  $('save-sticker').addEventListener('click', async e => {
+    const btn = e.currentTarget; setBusy(btn, true, 'Menyimpan…');
+    try {
+      const file = $('sticker-photo').files[0];
+      if (!file) throw new Error('Pilih foto dulu.');
+      if (file.size > 2 * 1024 * 1024) throw new Error('Foto stiker maksimal 2 MB.');
+      const packTitle = $('sticker-emoji').value.trim() || 'Stiker Saya';
+      let pack = stickerPacks.find(p => p.owner_id === me.id && p.source === 'custom' && p.title === packTitle);
+      if (!pack) {
+        const packId = crypto.randomUUID();
+        const { data: createdPack, error: packError } = await supabase.from('sticker_packs').insert({ id: packId, owner_id: me.id, title: packTitle, source: 'custom' }).select().single();
+        if (packError) throw packError;
+        pack = createdPack;
+      }
+      const ext = file.type === 'image/png' ? 'png' : file.type === 'image/jpeg' ? 'jpg' : 'webp';
+      const path = `${me.id}/${pack.id}/${crypto.randomUUID()}.${ext}`;
+      const { error: upErr } = await supabase.storage.from('stickers').upload(path, file, { contentType: file.type });
+      if (upErr) throw upErr;
+      const { error } = await supabase.from('sticker_items').insert({ pack_id: pack.id, owner_id: me.id, storage_path: path, emoji: 'Sticker' });
+      if (error) throw error;
+      await loadStickers();
+      closeModal();
+      toast('Stiker tersimpan.', 'success');
+      if (currentChat) {
+        closeStickerDrawer();
+        openStickerPicker();
+      }
+    } catch (err) { toast(err.message, 'error'); setBusy(btn, false); }
+  });
 }
+
 async function importTelegramStickers() {
-  openModal('Impor paket Telegram', `<div class="modal-form"><label>Link paket stiker<input id="telegram-pack-link" class="field-input" placeholder="https://t.me/addstickers/NamaPaket"></label><p class="modal-help">Paket stiker statis WebP/PNG didukung. Stiker animasi atau video belum didukung.</p><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="telegram-import-submit" class="btn primary">Impor paket</button></div></div>`);
-  $('telegram-import-submit').addEventListener('click', async e => { const btn = e.currentTarget; setBusy(btn, true, 'Mengimpor…'); try { const { data:{ session: current } } = await supabase.auth.getSession(); const response = await fetch('/api/import-telegram-stickers', { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${current.access_token}` }, body:JSON.stringify({ name:$('telegram-pack-link').value.trim() }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Impor gagal'); await loadStickers(); toast(`${result.count} stiker berhasil diimpor.`, 'success'); closeModal(); } catch (err) { toast(err.message, 'error'); setBusy(btn, false); } });
+  openModal('Impor paket Telegram', `<div class="modal-form"><label>Link paket stiker<input id="telegram-pack-link" class="field-input" placeholder="https://t.me/addstickers/NamaPaket"></label><p class="modal-help">Nama paket (@namapaket) akan disimpan otomatis dan dipisah per paket.</p><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="telegram-import-submit" class="btn primary">Impor paket</button></div></div>`);
+  $('telegram-import-submit').addEventListener('click', async e => {
+    const btn = e.currentTarget; setBusy(btn, true, 'Mengimpor…');
+    try {
+      const rawInput = $('telegram-pack-link').value.trim();
+      const slugMatch = rawInput.match(/addstickers\/([a-zA-Z0-9_]+)/i);
+      const packSlug = slugMatch ? slugMatch[1] : rawInput.replace(/^@/, '').replace(/[^a-zA-Z0-9_]/g, '');
+
+      const { data:{ session: current } } = await supabase.auth.getSession();
+      const response = await fetch('/api/import-telegram-stickers', {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${current.access_token}` },
+        body:JSON.stringify({ name: rawInput })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Impor gagal');
+
+      // Pastikan judul paket di database memakai nama @namapaket dari Telegram secara otomatis
+      if (packSlug) {
+        const { data: latestPacks } = await supabase
+          .from('sticker_packs')
+          .select('id,title,source')
+          .eq('owner_id', me.id)
+          .order('created_at', { ascending: false })
+          .limit(1);
+        const newest = latestPacks?.[0];
+        if (newest) {
+          const formattedPackName = `@${packSlug}`;
+          await supabase.from('sticker_packs').update({ title: formattedPackName, source: 'telegram' }).eq('id', newest.id);
+        }
+      }
+
+      await loadStickers();
+      toast(`${result.count} stiker (@${packSlug || 'Telegram'}) berhasil diimpor.`, 'success');
+      closeModal();
+      if (currentChat) {
+        closeStickerDrawer();
+        openStickerPicker();
+      }
+    } catch (err) {
+      toast(err.message, 'error');
+      setBusy(btn, false);
+    }
+  });
 }
 
 /* ============================================================================
-   PENGATURAN & OWNER PANEL (OTOMATIS AMBIL AKUN DARI DATABASE, SESUAI TEMA)
+   PENGATURAN & OWNER PANEL
    ============================================================================ */
 function renderOwnerAccountBrowser(filterText = '') {
   const listEl = $('owner-account-list');
@@ -2293,9 +3027,7 @@ async function loadOwnerAccountList() {
     const { data: { session: current } } = await supabase.auth.getSession();
     const response = await fetch('/api/delete-user', {
       method: 'GET',
-      headers: {
-        Authorization: `Bearer ${current.access_token}`
-      }
+      headers: { Authorization: `Bearer ${current.access_token}` }
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || 'Gagal mengambil daftar akun.');
@@ -2378,38 +3110,26 @@ function renderSettings() {
 
     <section class="settings-card">
       <h3>Suara & Notifikasi</h3>
+      <p class="modal-help" style="margin-bottom:10px">Notifikasi chat & panggilan masuk mengikuti channel <strong>Notifikasi Sistem HP</strong> (bukan volume Media) agar tidak bertabrakan suara.</p>
       <div class="settings-row">
         <div>
-          <strong>Suara notifikasi chat</strong>
-          <small>${prefs.customChatSoundName ? `Kustom: ${escapeHtml(prefs.customChatSoundName)}` : 'Menggunakan suara chat default'}</small>
+          <strong>Tes notifikasi sistem HP</strong>
+          <small>Cek tampilan notif, avatar, dan suara notifikasi HP.</small>
         </div>
-        <div style="display:flex;gap:6px">
-          <button type="button" id="test-chat-sound" class="btn secondary small">Tes</button>
-          <button type="button" id="import-chat-sound" class="btn primary small">Impor</button>
-          ${prefs.customChatSound ? '<button type="button" id="delete-chat-sound" class="btn danger small">Hapus</button>' : ''}
-        </div>
+        <button type="button" id="test-system-notif" class="btn primary small">Tes Notif</button>
       </div>
-      <input id="chat-sound-input" type="file" accept="audio/*" hidden>
-
       <div class="settings-row">
         <div>
-          <strong>Suara dering panggilan (Call)</strong>
-          <small>${prefs.customCallSoundName ? `Kustom: ${escapeHtml(prefs.customCallSoundName)}` : 'Menggunakan nada dering default'}</small>
+          <strong>Bisukan notifikasi chat</strong>
+          <small>Kirim notifikasi senyap tanpa suara/getar.</small>
         </div>
-        <div style="display:flex;gap:6px">
-          <button type="button" id="test-call-sound" class="btn secondary small">Tes</button>
-          <button type="button" id="import-call-sound" class="btn primary small">Impor</button>
-          ${prefs.customCallSound ? '<button type="button" id="delete-call-sound" class="btn danger small">Hapus</button>' : ''}
-        </div>
-      </div>
-      <input id="call-sound-input" type="file" accept="audio/*" hidden>
-
-      <div class="settings-row">
-        <div><strong>Bisukan semua suara chat</strong><small>Matikan bunyi saat pesan masuk.</small></div>
         <input id="mute-all-chat-sound" class="switch" type="checkbox" ${prefs.muteAllChatSounds ? 'checked' : ''}>
       </div>
       <div class="settings-row">
-        <div><strong>Bisukan suara panggilan masuk</strong><small>Matikan dering telepon masuk.</small></div>
+        <div>
+          <strong>Bisukan notifikasi panggilan masuk</strong>
+          <small>Senyapkan notifikasi telepon masuk.</small>
+        </div>
         <input id="mute-all-call-sound" class="switch" type="checkbox" ${prefs.muteAllCallSounds ? 'checked' : ''}>
       </div>
     </section>
@@ -2476,12 +3196,7 @@ function renderSettings() {
       <h3>Tentang Aplikasi Putxz Chat</h3>
       <p class="modal-help">
         <strong>Putxz Chat · Versi 1.0</strong><br>
-        Putxz Chat adalah aplikasi pesan instan pribadi yang dirancang ringan, cepat, dan aman untuk lingkaran pertemanan tertutup tanpa pendaftaran publik.<br><br>
-        <strong>Fitur utama:</strong><br>
-        • Obrolan real-time lengkap dengan balasan pesan, lompat ke pesan yang dibalas, reaksi emoji, edit/hapus pesan, pencarian chat, pin, arsip, bisukan chat, serta blokir pengguna.<br>
-        • Media lengkap: kirim foto, video HD, dokumen, catatan suara (Voice Note), stiker kustom & impor Telegram, serta fitur <strong>Media Sekali Lihat</strong> dengan perlindungan privasi.<br>
-        • Status 24 jam bergaya slide otomatis dengan penghitung durasi video, daftar penonton (usap ke atas), balas status langsung ke chat, dan pengaturan privasi pemirsa.<br>
-        • Panggilan suara & video real-time (WebRTC) dengan peredam bising, tombol kamera depan/belakang, serta jendela panggilan mengambang.
+        Aplikasi pesan instan pribadi dengan obrolan real-time, stiker paket Telegram, status 24 jam, serta panggilan suara & video terenkripsi WebRTC.
       </p>
     </section>
   `;
@@ -2506,24 +3221,25 @@ function renderSettings() {
   $('settings-sticker-create').addEventListener('click', makeSticker);
   $('settings-sticker-import').addEventListener('click', importTelegramStickers);
 
-  $('test-chat-sound').addEventListener('click', () => playNotificationSound('chat'));
-  $('test-call-sound').addEventListener('click', () => playNotificationSound('call'));
-  $('import-chat-sound').addEventListener('click', () => $('chat-sound-input').click());
-  $('import-call-sound').addEventListener('click', () => $('call-sound-input').click());
-
-  $('chat-sound-input').addEventListener('change', e => handleCustomSoundImport(e.target.files[0], 'chat'));
-  $('call-sound-input').addEventListener('change', e => handleCustomSoundImport(e.target.files[0], 'call'));
-
-  $('delete-chat-sound')?.addEventListener('click', () => {
-    saveLocalPrefs({ customChatSound: null, customChatSoundName: null });
-    renderSettings();
-    toast('Suara notifikasi chat dihapus (kembali ke default).');
+  $('test-system-notif').addEventListener('click', async () => {
+    await requestNotificationPermissionIfNeeded();
+    if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
+      const reg = await navigator.serviceWorker.ready;
+      const avatarPng = await buildNotificationAvatarPng(profile);
+      const badgePng = buildNotificationBadgePng();
+      await reg.showNotification(profile.display_name, {
+        body: 'Tes notifikasi sistem HP · Suara & tampilan aktif',
+        icon: avatarPng,
+        badge: badgePng,
+        tag: 'putxz-test-notif',
+        renotify: true,
+        vibrate: [150, 70, 150]
+      });
+    } else {
+      toast('Izinkan notifikasi di pengaturan browser/HP terlebih dahulu.', 'error');
+    }
   });
-  $('delete-call-sound')?.addEventListener('click', () => {
-    saveLocalPrefs({ customCallSound: null, customCallSoundName: null });
-    renderSettings();
-    toast('Suara dering call dihapus (kembali ke default).');
-  });
+
   $('mute-all-chat-sound').addEventListener('change', e => saveLocalPrefs({ muteAllChatSounds: e.target.checked }));
   $('mute-all-call-sound').addEventListener('change', e => saveLocalPrefs({ muteAllCallSounds: e.target.checked }));
 
@@ -2532,23 +3248,6 @@ function renderSettings() {
     renderSettings();
   });
   $('pick-status-friends')?.addEventListener('click', openStatusAudiencePicker);
-}
-
-function handleCustomSoundImport(file, kind) {
-  if (!file) return;
-  if (file.size > 3 * 1024 * 1024) return toast('Ukuran file audio maksimal 3 MB.', 'error');
-  const reader = new FileReader();
-  reader.onload = () => {
-    if (kind === 'chat') {
-      saveLocalPrefs({ customChatSound: reader.result, customChatSoundName: file.name });
-      toast('Suara notifikasi chat disimpan.', 'success');
-    } else {
-      saveLocalPrefs({ customCallSound: reader.result, customCallSoundName: file.name });
-      toast('Suara dering panggilan disimpan.', 'success');
-    }
-    renderSettings();
-  };
-  reader.readAsDataURL(file);
 }
 
 function openStatusAudiencePicker() {
@@ -2703,7 +3402,7 @@ function bindReplySwipe() {
 }
 
 /* ============================================================================
-   CALL & VIDEO CALL (KIND: 'voice' | 'video' + ANTI-LEAK NOISE GATE)
+   CALL & VIDEO CALL
    ============================================================================ */
 function secureMediaCheck() {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
@@ -2844,8 +3543,12 @@ async function showIncomingCall(call) {
   $('incoming-name').textContent = friend.display_name;
   $('incoming-kind').textContent = call.kind === 'video' ? 'Video call' : 'Voice call';
   $('incoming-call').classList.remove('hidden');
-  startCallRingtone();
-  showSystemCallNotification(friend, call);
+
+  if (document.visibilityState === 'visible') {
+    startCallRingtone();
+  } else {
+    showSystemCallNotification(friend, call);
+  }
 
   $('accept-call').onclick = () => acceptIncomingCall();
   $('decline-call').onclick = async () => {
@@ -3206,7 +3909,7 @@ window.addEventListener('beforeunload', () => {
 });
 
 /* ============================================================================
-   VOICE NOTE (VN) RECORDING DENGAN NOISE GATE YANG SAMA
+   VOICE NOTE (VN) RECORDING DENGAN NOISE GATE
    ============================================================================ */
 function pickSupportedAudioMime() {
   if (typeof MediaRecorder === 'undefined') return '';
@@ -3309,17 +4012,35 @@ function bindEvents() {
   setupViewportSync();
   setupBackNavigationGuard();
   setupFloatingCallDrag();
+  setupSplitAttachButtons();
   bindWaStatusEvents();
 
   if (navigator.serviceWorker) {
     navigator.serviceWorker.addEventListener('message', async (event) => {
       const msg = event.data;
-      if (!msg || msg.type !== 'NOTIFICATION_ACTION') return;
+      if (!msg) return;
+      if (msg.type === 'BACKGROUND_REPLY_SENT') {
+        if (currentChat?.id === msg.senderId) renderMessages(true, false).catch(() => {});
+        renderChatList().catch(() => {});
+        return;
+      }
+      if (msg.type !== 'NOTIFICATION_ACTION') return;
       const { action, replyText, data } = msg;
       if (action === 'reply' && replyText && data?.senderId) {
-        await openChat(data.senderId);
-        await sendMessage({ body: replyText, kind: 'text' });
-        toast('Balasan terkirim.', 'success');
+        // Kirim balasan langsung di latar belakang TANPA membuka layar chat!
+        try {
+          const { data: convId } = await supabase.rpc('get_or_create_conversation', { other_user: data.senderId });
+          if (convId) {
+            await supabase.from('messages').insert({
+              conversation_id: convId,
+              sender_id: me.id,
+              kind: 'text',
+              body: replyText
+            });
+            if (currentChat?.id === data.senderId) renderMessages(true, false).catch(() => {});
+            renderChatList().catch(() => {});
+          }
+        } catch {}
       } else if (action === 'accept_call' && incomingCall && incomingCall.call.id === data?.callId) {
         acceptIncomingCall();
       } else if (action === 'decline_call' && incomingCall && incomingCall.call.id === data?.callId) {
@@ -3378,6 +4099,7 @@ function bindEvents() {
   $('cancel-reply').addEventListener('click', () => { replyTarget = null; $('reply-bar').classList.add('hidden'); });
   $('cancel-recording').addEventListener('click', () => { if (recorder && recorder.state === 'recording') { recordingCanceled = true; recorder.stop(); } });
 
+  $('message-input').addEventListener('focus', () => closeStickerDrawer());
   $('message-input').addEventListener('input', e => {
     const el = e.target;
     el.style.height = '40px';
@@ -3395,16 +4117,9 @@ function bindEvents() {
     catch (error) { toast(error.message, 'error'); }
   });
 
-  $('attach-button').addEventListener('click', () => $('media-input').click());
-  $('media-input').addEventListener('change', e => {
-    const file = e.target.files[0];
-    if (file) showMediaCaptionDialog(file);
-    e.target.value = '';
-  });
   $('sticker-button').addEventListener('click', openStickerPicker);
   $('record-button').addEventListener('click', toggleRecording);
 
-  // Gunakan 'voice' (sesuai constraint calls_kind_check di Supabase)
   $('voice-call-button').addEventListener('click', () => startCall(currentChat, 'voice'));
   $('video-call-button').addEventListener('click', () => startCall(currentChat, 'video'));
 
@@ -3460,6 +4175,7 @@ function bindEvents() {
     if (e.key === 'Escape') {
       if (!$('media-lightbox').classList.contains('hidden')) closeLightbox();
       else if (!$('status-viewer-overlay').classList.contains('hidden')) closeWaStatusViewer();
+      else if ($('sticker-drawer') && !$('sticker-drawer').classList.contains('hidden')) closeStickerDrawer();
       else closeModal();
     }
   });

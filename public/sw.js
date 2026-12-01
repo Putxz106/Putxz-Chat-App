@@ -1,4 +1,4 @@
-const CACHE_NAME = 'putxz-private-shell-v5-1';
+const CACHE_NAME = 'putxz-chat-shell-v6_1';
 const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', event => {
@@ -44,4 +44,32 @@ self.addEventListener('fetch', event => {
         .catch(() => caches.match(url.pathname))
     );
   }
+});
+
+self.addEventListener('notificationclick', event => {
+  const notif = event.notification;
+  const data = notif.data || {};
+  const action = event.action;
+  const replyText = event.reply || '';
+  notif.close();
+
+  event.waitUntil((async () => {
+    const allClients = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    let targetClient = allClients[0];
+    if (targetClient) {
+      await targetClient.focus();
+      targetClient.postMessage({
+        type: 'NOTIFICATION_ACTION',
+        action: action || 'open',
+        replyText,
+        data
+      });
+    } else if (clients.openWindow) {
+      const params = new URLSearchParams();
+      if (data.senderId) params.set('chat', data.senderId);
+      if (action) params.set('callAction', action);
+      if (data.callId) params.set('callId', data.callId);
+      await clients.openWindow('/?' + params.toString());
+    }
+  })());
 });

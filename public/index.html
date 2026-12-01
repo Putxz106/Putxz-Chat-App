@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#f8f7fc">
-  <meta name="description" content="Putxz Private — ruang pesan pribadi.">
+  <meta name="description" content="Putxz Chat — ruang pesan pribadi.">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=5.1.0">
-  <title>Putxz Private</title>
+  <link rel="stylesheet" href="/styles.css?v=6.1.0">
+  <title>Putxz Chat</title>
 </head>
 <body data-theme="liquid-glass" data-mode="light">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -25,7 +25,7 @@
       <button class="btn primary full" id="login-submit" type="submit">Masuk <span>↗</span></button>
       <p class="login-note"><i></i> Tidak ada pendaftaran publik. Akun dibuat oleh owner.</p>
     </form>
-    <div class="login-foot">PUTXZ PRIVATE <span>•</span> PERSONAL MESSENGER</div>
+    <div class="login-foot">PUTXZ CHAT <span>•</span> PERSONAL MESSENGER</div>
   </section>
 
   <div id="app-shell" class="app-shell hidden">
@@ -47,6 +47,7 @@
         <div class="section-row"><h2>Stories</h2><button id="add-status-button" class="text-action">+ Status</button></div>
         <div id="stories-strip" class="stories-strip"><div class="story-skeleton"></div><div class="story-skeleton"></div><div class="story-skeleton"></div></div>
         <div class="section-row chat-section-title"><h2>Messages</h2><span id="friend-count" class="muted tiny"></span></div>
+        <div id="archived-banner" class="archived-banner hidden"></div>
         <div id="chat-list" class="chat-list"><div class="loading-state">Memuat percakapan…</div></div>
       </section>
 
@@ -56,12 +57,19 @@
       </section>
 
       <section id="view-calls" class="view">
-        <div class="view-heading"><div><small class="eyebrow">VOICE & VIDEO</small><h2>Riwayat Call</h2><p class="muted">Panggilan dengan temanmu.</p></div></div>
+        <div class="view-heading">
+          <div><small class="eyebrow">VOICE & VIDEO</small><h2>Riwayat Call</h2><p class="muted">Tahan riwayat untuk memilih & menghapus.</p></div>
+          <div id="call-select-actions" class="hidden" style="display:flex;gap:6px">
+            <button id="call-select-all" class="btn secondary small">Semua</button>
+            <button id="call-delete-selected" class="btn danger small">Hapus (0)</button>
+            <button id="call-cancel-select" class="btn secondary small">Batal</button>
+          </div>
+        </div>
         <div id="call-history" class="call-history"></div>
       </section>
 
       <section id="view-settings" class="view">
-        <div class="view-heading"><div><small class="eyebrow">YOUR SPACE</small><h2>Pengaturan</h2><p class="muted">Atur profil, privasi, dan tampilan.</p></div></div>
+        <div class="view-heading"><div><small class="eyebrow">YOUR SPACE</small><h2>Pengaturan</h2><p class="muted">Atur profil, privasi, notifikasi, dan tampilan.</p></div></div>
         <div id="settings-content" class="settings-content"></div>
       </section>
     </main>
@@ -80,11 +88,23 @@
       <span id="chat-avatar" class="avatar">U</span>
       <button id="chat-profile-button" class="chat-person"><strong id="chat-name">Teman</strong><small id="chat-presence">Offline</small></button>
       <div class="chat-top-actions">
-        <button id="voice-call-button" class="icon-button" aria-label="Voice call">☎</button>
-        <button id="video-call-button" class="icon-button" aria-label="Video call">▣</button>
-        <button id="chat-menu-button" class="icon-button" aria-label="Menu chat">•••</button>
+        <button id="voice-call-button" class="icon-button" aria-label="Voice call" title="Voice call">
+          <svg class="ui-svg" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+        </button>
+        <button id="video-call-button" class="icon-button" aria-label="Video call" title="Video call">
+          <svg class="ui-svg" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+        </button>
+        <button id="chat-menu-button" class="icon-button" aria-label="Menu chat" title="Menu chat">
+          <svg class="ui-svg" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.5" fill="currentColor" stroke="none"/></svg>
+        </button>
       </div>
     </header>
+
+    <div id="in-chat-search-bar" class="in-chat-search hidden">
+      <input id="in-chat-search-input" type="search" placeholder="Cari teks di chat ini..." autocomplete="off">
+      <button type="button" id="in-chat-search-close" class="modal-close" aria-label="Tutup pencarian">×</button>
+    </div>
+
     <div id="chat-message-list" class="chat-message-list"><div class="message-date-pill">Hari ini</div></div>
     <div id="typing-indicator" class="chat-typing hidden">sedang mengetik…</div>
     <div id="recording-bar" class="recording-pill hidden">
@@ -92,16 +112,46 @@
       <span id="recording-timer">Merekam VN 00:00</span>
       <button type="button" id="cancel-recording" class="recording-cancel">Batal</button>
     </div>
-    <div id="reply-bar" class="reply-bar hidden"><div><b>Membalas pesan</b><span id="reply-text"></span></div><button id="cancel-reply" aria-label="Batal membalas">×</button></div>
+    <div id="reply-bar" class="reply-bar hidden">
+      <div id="reply-bar-jump" class="reply-bar-jump" title="Lihat pesan yang dibalas">
+        <b>Membalas pesan</b>
+        <span id="reply-text"></span>
+      </div>
+      <button id="cancel-reply" aria-label="Batal membalas">×</button>
+    </div>
     <form id="composer" class="composer">
-      <button type="button" id="attach-button" class="composer-icon" aria-label="Lampiran">＋</button>
-      <input id="media-input" type="file" accept="image/*,video/*,.mp4,.mov,.mkv,.webm,.3gp,.m4v" hidden>
-      <input id="file-input" type="file" accept="application/pdf,.doc,.docx,.txt,.zip,audio/*,.mp3,.m4a,.ogg,.wav,.webm,.aac" hidden>
-      <button type="button" id="sticker-button" class="composer-icon" aria-label="Stiker">☺</button>
+      <button type="button" id="attach-button" class="composer-icon" aria-label="Lampiran" title="Lampiran">
+        <svg class="ui-svg" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <input id="media-input" type="file" accept="image/*,video/*,*/*" hidden>
+      <input id="file-input" type="file" accept="*/*" hidden>
+      <button type="button" id="sticker-button" class="composer-icon" aria-label="Stiker" title="Stiker">
+        <svg class="ui-svg" viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z"/><polyline points="15 3 15 9 21 9"/><circle cx="9.5" cy="13.5" r="1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1" fill="currentColor" stroke="none"/><path d="M8.5 16.5a4 4 0 0 0 7 0"/></svg>
+      </button>
       <textarea id="message-input" rows="1" maxlength="4000" placeholder="Tulis pesan..." autocomplete="off"></textarea>
-      <button type="button" id="record-button" class="composer-icon" aria-label="Voice note">♫</button>
-      <button type="submit" id="send-button" class="send-button" aria-label="Kirim">↑</button>
+      <button type="button" id="record-button" class="composer-icon" aria-label="Voice note" title="Voice note">
+        <svg class="ui-svg" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+      </button>
+      <button type="submit" id="send-button" class="send-button" aria-label="Kirim" title="Kirim">
+        <svg class="ui-svg" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+      </button>
     </form>
+  </section>
+
+  <!-- Fullscreen Media Lightbox (Foto/Video biasa & Sekali Lihat) -->
+  <section id="media-lightbox" class="media-lightbox hidden" aria-modal="true" role="dialog">
+    <div class="lightbox-top">
+      <button type="button" id="lightbox-close" class="wa-status-icon-btn" aria-label="Tutup">‹</button>
+      <div class="lightbox-title-box">
+        <strong id="lightbox-title">Media</strong>
+        <small id="lightbox-subtitle"></small>
+      </div>
+      <a id="lightbox-download" class="wa-status-icon-btn" download title="Simpan ke perangkat" aria-label="Simpan">
+        <svg class="ui-svg" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      </a>
+    </div>
+    <div id="lightbox-stage" class="lightbox-stage"></div>
+    <div id="lightbox-caption" class="lightbox-caption hidden"></div>
   </section>
 
   <!-- WhatsApp-style Fullscreen Status Viewer -->
@@ -115,7 +165,9 @@
           <strong id="wa-status-name">Nama</strong>
           <small id="wa-status-time">Baru saja</small>
         </div>
-        <button type="button" id="wa-status-delete" class="wa-status-icon-btn hidden" title="Hapus status" aria-label="Hapus status">⌫</button>
+        <button type="button" id="wa-status-delete" class="wa-status-icon-btn hidden" title="Hapus status" aria-label="Hapus status">
+          <svg class="ui-svg" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+        </button>
       </div>
     </div>
 
@@ -128,7 +180,6 @@
       </div>
     </div>
 
-    <!-- Bottom bar untuk status sendiri (ikon mata + swipe up viewers) -->
     <div id="wa-status-own-footer" class="wa-status-footer hidden">
       <button type="button" id="wa-status-viewers-btn" class="wa-viewers-trigger">
         <span class="wa-swipe-chevron">⌃</span>
@@ -140,7 +191,6 @@
       </button>
     </div>
 
-    <!-- Bottom bar untuk status teman (swipe up / ketik balas status) -->
     <div id="wa-status-reply-footer" class="wa-status-footer hidden">
       <div id="wa-status-reply-hint" class="wa-reply-hint">
         <span class="wa-swipe-chevron">⌃</span>
@@ -148,11 +198,12 @@
       </div>
       <form id="wa-status-reply-form" class="wa-status-reply-form">
         <input id="wa-status-reply-input" type="text" maxlength="1000" placeholder="Balas status..." autocomplete="off">
-        <button type="submit" id="wa-status-reply-send" aria-label="Kirim balasan">↑</button>
+        <button type="submit" id="wa-status-reply-send" aria-label="Kirim balasan">
+          <svg class="ui-svg" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
       </form>
     </div>
 
-    <!-- Drawer daftar penonton status (usap dari bawah ke atas) -->
     <div id="wa-viewers-sheet" class="wa-viewers-sheet hidden">
       <div id="wa-viewers-backdrop" class="wa-viewers-backdrop"></div>
       <div class="wa-viewers-panel">
@@ -188,14 +239,25 @@
       <audio id="remote-audio" autoplay></audio>
     </div>
     <div class="call-controls">
-      <button id="mute-call" class="call-control">♬<small>Mute</small></button>
-      <button id="camera-call" class="call-control">▣<small>Kamera</small></button>
-      <button id="flip-camera" class="call-control">⟳<small>Balik</small></button>
-      <button id="end-call" class="call-control end-call">☎<small>Akhiri</small></button>
+      <button id="mute-call" class="call-control">
+        <svg class="ui-svg" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+        <small>Mute</small>
+      </button>
+      <button id="camera-call" class="call-control">
+        <svg class="ui-svg" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+        <small>Kamera</small>
+      </button>
+      <button id="flip-camera" class="call-control">
+        <svg class="ui-svg" viewBox="0 0 24 24"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>
+        <small>Balik</small>
+      </button>
+      <button id="end-call" class="call-control end-call">
+        <svg class="ui-svg" viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+        <small>Akhiri</small>
+      </button>
     </div>
   </section>
 
-  <!-- Layar ngambang (Floating window in-app) saat keluar dari layar VC/Call -->
   <div id="floating-call" class="floating-call hidden" role="region" aria-label="Panggilan mengambang">
     <div id="floating-call-drag" class="floating-call-preview">
       <video id="floating-video" autoplay playsinline muted></video>
@@ -207,13 +269,17 @@
     </div>
     <div class="floating-call-actions">
       <button type="button" id="restore-call" class="floating-btn" title="Buka layar penuh" aria-label="Buka layar penuh">⤢</button>
-      <button type="button" id="floating-end-call" class="floating-btn danger" title="Akhiri panggilan" aria-label="Akhiri panggilan">☎</button>
+      <button type="button" id="floating-end-call" class="floating-btn danger" title="Akhiri panggilan" aria-label="Akhiri panggilan">
+        <svg class="ui-svg" style="width:16px;height:16px" viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+      </button>
     </div>
   </div>
 
   <section id="incoming-call" class="incoming-call hidden">
     <div class="incoming-card">
-      <span class="incoming-rings">☎</span>
+      <span class="incoming-rings">
+        <svg class="ui-svg" style="width:30px;height:30px" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+      </span>
       <small class="eyebrow">PANGGILAN MASUK</small>
       <h2 id="incoming-name">Panggilan masuk</h2>
       <p id="incoming-kind">Voice call</p>
@@ -228,16 +294,16 @@
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.getRegistrations().then(regs => {
         for (const reg of regs) {
-          if (reg.active && !reg.active.scriptURL.includes("v=5.1.0")) {
+          if (reg.active && !reg.active.scriptURL.includes("v=6.1.0")) {
             reg.unregister();
           }
         }
       });
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("/sw.js?v=5.1.0").catch(() => {});
+        navigator.serviceWorker.register("/sw.js?v=6.1.0").catch(() => {});
       });
     }
   </script>
-  <script type="module" src="/app.js?v=5.1.0"></script>
+  <script type="module" src="/app.js?v=6.1.0"></script>
 </body>
 </html>

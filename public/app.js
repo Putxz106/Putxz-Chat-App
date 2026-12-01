@@ -23,11 +23,17 @@ const lastSeenLabel = (value) => {
 };
 const dateTimeLabel = (value) => new Intl.DateTimeFormat('id-ID', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' }).format(new Date(value));
 
+const SVG_MIC = `<svg class="ui-svg" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>`;
+const SVG_SEND = `<svg class="ui-svg" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`;
+const SVG_PHONE = `<svg class="ui-svg" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>`;
+const SVG_VIDEO = `<svg class="ui-svg" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>`;
+
 let supabase;
 let session;
 let me;
 let profile;
 let friends = [];
+let blockedIds = new Set();
 let currentChat = null;
 let currentConversationId = null;
 let messageChannel = null;
@@ -35,6 +41,7 @@ let typingChannel = null;
 let typingHideTimer = null;
 let friendChannel = null;
 let callInboxChannel = null;
+let globalMessageChannel = null;
 let currentMessages = [];
 let replyTarget = null;
 let recorder = null;
@@ -56,6 +63,16 @@ let friendRequestRows = [];
 let stickerItems = [];
 let lastTypingAt = 0;
 let statusViewerState = null;
+let activeLightboxState = null;
+let inChatSearchQuery = '';
+let showArchivedChats = false;
+
+let callRowsCache = [];
+let callSelectMode = false;
+let selectedCallIds = new Set();
+
+let ringtoneInterval = null;
+let activeRingAudio = null;
 
 const THEMES = [
   ['liquid-glass','Liquid Glass','Frosted glass, blur, clean surfaces'],
@@ -72,13 +89,181 @@ const THEMES = [
   ['neumorphism','Neumorphism','Inset and extruded soft UI']
 ];
 
+function getLocalPrefs() {
+  try {
+    return JSON.parse(localStorage.getItem(`putxz-prefs-${me?.id || 'guest'}`) || '{}');
+  } catch { return {}; }
+}
+function saveLocalPrefs(patch) {
+  const next = { ...getLocalPrefs(), ...patch };
+  localStorage.setItem(`putxz-prefs-${me?.id || 'guest'}`, JSON.stringify(next));
+  return next;
+}
+function getChatMetaMap(key) {
+  const prefs = getLocalPrefs();
+  return prefs[key] || {};
+}
+function setChatMetaFlag(key, friendId, value) {
+  const map = { ...getChatMetaMap(key) };
+  if (value) map[friendId] = value;
+  else delete map[friendId];
+  saveLocalPrefs({ [key]: map });
+}
+
+/* ============================================================================
+   SOUND ENGINE
+   ============================================================================ */
+function playSynthTone(type = 'chat') {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    if (type === 'chat') {
+      [587.33, 880].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + i * 0.11);
+        gain.gain.setValueAtTime(0.001, now + i * 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.11 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.24);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + i * 0.11);
+        osc.stop(now + i * 0.11 + 0.25);
+      });
+    } else {
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + i * 0.14);
+        gain.gain.setValueAtTime(0.001, now + i * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.22, now + i * 0.14 + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + i * 0.14);
+        osc.stop(now + i * 0.14 + 0.36);
+      });
+    }
+  } catch {}
+}
+
+function playNotificationSound(type = 'chat') {
+  const prefs = getLocalPrefs();
+  if (type === 'chat' && prefs.muteAllChatSounds) return;
+  if (type === 'call' && prefs.muteAllCallSounds) return;
+
+  const customDataUrl = type === 'chat' ? prefs.customChatSound : prefs.customCallSound;
+  if (customDataUrl) {
+    try {
+      const audio = new Audio(customDataUrl);
+      audio.volume = 0.9;
+      audio.play().catch(() => playSynthTone(type));
+      return audio;
+    } catch {}
+  }
+  playSynthTone(type);
+  return null;
+}
+
+function startCallRingtone() {
+  stopCallRingtone();
+  const prefs = getLocalPrefs();
+  if (prefs.muteAllCallSounds) return;
+  if (prefs.customCallSound) {
+    try {
+      activeRingAudio = new Audio(prefs.customCallSound);
+      activeRingAudio.loop = true;
+      activeRingAudio.play().catch(() => {});
+      return;
+    } catch {}
+  }
+  playSynthTone('call');
+  ringtoneInterval = setInterval(() => playSynthTone('call'), 2200);
+}
+
+function stopCallRingtone() {
+  if (ringtoneInterval) clearInterval(ringtoneInterval);
+  ringtoneInterval = null;
+  if (activeRingAudio) {
+    try { activeRingAudio.pause(); activeRingAudio.currentTime = 0; } catch {}
+    activeRingAudio = null;
+  }
+}
+
+/* ============================================================================
+   SYSTEM NOTIFICATIONS
+   ============================================================================ */
+async function requestNotificationPermissionIfNeeded() {
+  if ('Notification' in window && Notification.permission === 'default') {
+    try { await Notification.requestPermission(); } catch {}
+  }
+}
+
+async function showSystemChatNotification(sender, message) {
+  const mutedChats = getChatMetaMap('mutedChats');
+  if (mutedChats[sender.id]) return;
+
+  playNotificationSound('chat');
+  const preview = formatPreview(message);
+
+  if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification(sender.display_name, {
+        body: preview,
+        icon: '/icon.svg',
+        badge: '/icon.svg',
+        tag: `chat-${sender.id}`,
+        renotify: true,
+        vibrate: [140, 60, 140],
+        data: { kind: 'chat', senderId: sender.id },
+        actions: [
+          { action: 'reply', type: 'text', title: 'Balas', placeholder: 'Tulis balasan...' }
+        ]
+      });
+    } catch (e) { console.debug('SW notif chat:', e); }
+  }
+}
+
+async function showSystemCallNotification(caller, call) {
+  if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification(`${caller.display_name} menelepon…`, {
+        body: call.kind === 'video' ? 'Panggilan video masuk · Putxz Chat' : 'Panggilan suara masuk · Putxz Chat',
+        icon: '/icon.svg',
+        badge: '/icon.svg',
+        tag: `call-${call.id}`,
+        requireInteraction: true,
+        vibrate: [300, 150, 300, 150, 300],
+        data: { kind: 'call', callId: call.id, callerId: caller.id },
+        actions: [
+          { action: 'accept_call', title: 'Angkat' },
+          { action: 'decline_call', title: 'Tolak' }
+        ]
+      });
+    } catch (e) { console.debug('SW notif call:', e); }
+  }
+}
+
+/* ============================================================================
+   KEYBOARD VIEWPORT & TOMBOL BACK HP
+   ============================================================================ */
 function setupViewportSync() {
   const sync = () => {
     const vv = window.visualViewport;
-    const h = vv ? vv.height : window.innerHeight;
-    const t = vv ? vv.offsetTop : 0;
-    document.documentElement.style.setProperty('--vvh', `${Math.round(h)}px`);
-    document.documentElement.style.setProperty('--vvt', `${Math.round(t)}px`);
+    if (vv) {
+      const keyboardHeight = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      document.documentElement.style.setProperty('--kb', `${keyboardHeight}px`);
+      document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+      document.documentElement.style.setProperty('--vvt', `${Math.round(vv.offsetTop)}px`);
+    } else {
+      document.documentElement.style.setProperty('--kb', '0px');
+    }
     if (currentChat && !$('chat-screen').classList.contains('hidden')) {
       requestAnimationFrame(() => scrollMessagesToBottom(false));
     }
@@ -89,6 +274,36 @@ function setupViewportSync() {
     window.visualViewport.addEventListener('scroll', sync);
   }
   window.addEventListener('resize', sync);
+}
+
+function setupBackNavigationGuard() {
+  history.replaceState({ screen: 'home' }, '');
+  window.addEventListener('popstate', () => {
+    if (!$('media-lightbox').classList.contains('hidden')) {
+      closeLightbox();
+      history.pushState({ screen: currentChat ? 'chat' : 'home' }, '');
+      return;
+    }
+    if (!$('status-viewer-overlay').classList.contains('hidden')) {
+      closeWaStatusViewer();
+      history.pushState({ screen: currentChat ? 'chat' : 'home' }, '');
+      return;
+    }
+    if (!$('modal-root').classList.contains('hidden')) {
+      closeModal();
+      history.pushState({ screen: currentChat ? 'chat' : 'home' }, '');
+      return;
+    }
+    if (callSelectMode) {
+      exitCallSelectMode();
+      history.pushState({ screen: 'home' }, '');
+      return;
+    }
+    if (!$('chat-screen').classList.contains('hidden') && currentChat) {
+      leaveChatScreen();
+      return;
+    }
+  });
 }
 
 function toast(message, type = '') {
@@ -114,6 +329,7 @@ function openModal(title, content, options = {}) {
   $('modal-card').innerHTML = `<div class="modal-head"><h3>${escapeHtml(title)}</h3><button class="modal-close" type="button" data-close-modal aria-label="Tutup">×</button></div>${content}`;
   $('modal-root').classList.remove('hidden');
   $('modal-card').scrollTop = 0;
+  history.pushState({ screen: 'modal' }, '');
   const focusable = $('modal-card').querySelector('input,textarea,button,select');
   if (options.focus !== false) setTimeout(() => focusable?.focus(), 60);
 }
@@ -148,7 +364,8 @@ function setView(view) {
 function formatPreview(message) {
   if (!message) return 'Mulai percakapan';
   if (message.deleted_at) return 'Pesan dihapus';
-  const kindText = { image:'📷 Foto', video:'🎬 Video', audio:'🎙 Voice note', file:'📎 File', sticker:'☺ Stiker' };
+  if (message.is_view_once) return message.kind === 'video' ? '① Video sekali lihat' : '① Foto sekali lihat';
+  const kindText = { image:'Foto', video:'Video', audio:'Voice note', file:'Berkas', sticker:'Stiker' };
   const statusPrefixMatch = (message.body || '').match(/^\[STATUS_REPLY:([^\]]+)\]\n([\s\S]*)$/);
   if (statusPrefixMatch) return `Balasan status: ${statusPrefixMatch[2]}`;
   return message.body || message.caption || kindText[message.kind] || 'Pesan';
@@ -157,17 +374,17 @@ function formatPreview(message) {
 function detectMediaKindAndMime(file) {
   const rawType = (file?.type || '').split(';')[0].trim().toLowerCase();
   const name = (file?.name || '').toLowerCase();
-  if (rawType.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif|avif|heic|heif)$/.test(name)) {
+  if (rawType.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif|avif|heic|heif|bmp)$/.test(name)) {
     const ext = name.split('.').pop();
     const fallbackMime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg';
     return { kind: 'image', contentType: rawType || fallbackMime };
   }
-  if (rawType.startsWith('video/') || /\.(mp4|mov|m4v|webm|3gp|3gpp|mkv|avi|mpeg|mpg)$/.test(name)) {
+  if (rawType.startsWith('video/') || /\.(mp4|mov|m4v|webm|3gp|3gpp|mkv|avi|mpeg|mpg|ts|flv)$/.test(name)) {
     const ext = name.split('.').pop();
     const fallbackMime = ext === 'webm' ? 'video/webm' : ext === 'mov' ? 'video/quicktime' : ext === '3gp' ? 'video/3gpp' : 'video/mp4';
     return { kind: 'video', contentType: rawType || fallbackMime };
   }
-  if (rawType.startsWith('audio/') || /\.(mp3|m4a|ogg|opus|wav|aac|webm)$/.test(name)) {
+  if (rawType.startsWith('audio/') || /\.(mp3|m4a|ogg|opus|wav|aac|webm|flac)$/.test(name)) {
     const ext = name.split('.').pop();
     const fallbackMime = ext === 'mp3' ? 'audio/mpeg' : ext === 'm4a' ? 'audio/mp4' : ext === 'ogg' ? 'audio/ogg' : 'audio/webm';
     return { kind: 'audio', contentType: rawType || fallbackMime };
@@ -191,6 +408,12 @@ async function loadMyProfile() {
   $('my-avatar').innerHTML = avatarMarkup(profile).replace(/^<span class="avatar">|<\/span>$/g, '');
   $('my-avatar').className = 'avatar';
 }
+async function loadBlockedUsers() {
+  try {
+    const { data } = await supabase.from('blocked_users').select('blocked_id').eq('blocker_id', me.id);
+    blockedIds = new Set((data || []).map(r => r.blocked_id));
+  } catch { blockedIds = new Set(); }
+}
 async function login(username, password) {
   const clean = username.trim().toLowerCase();
   if (!/^[a-z0-9_]{3,24}$/.test(clean)) throw new Error('Username harus 3–24 karakter, huruf kecil, angka, atau underscore.');
@@ -205,12 +428,21 @@ async function startApplication() {
   showScreen('app');
   $('greeting').textContent = `Welcome back, ${profile.display_name}`;
   await refreshFriends();
+  await loadBlockedUsers();
   await loadFriendRequests();
   await refreshStoriesStrip();
   await renderChatList();
   await loadStickers();
   startHeartbeat();
   subscribeFriendsAndCalls();
+  requestNotificationPermissionIfNeeded();
+
+  const params = new URLSearchParams(window.location.search);
+  const openChatParam = params.get('chat');
+  if (openChatParam) {
+    history.replaceState({ screen: 'home' }, '', '/');
+    setTimeout(() => openChat(openChatParam), 300);
+  }
 }
 async function logout() {
   try { await writePresence(false); } catch {}
@@ -220,6 +452,7 @@ async function logout() {
   session = null; me = null; profile = null; friends = [];
   if (friendChannel) await supabase.removeChannel(friendChannel);
   if (callInboxChannel) await supabase.removeChannel(callInboxChannel);
+  if (globalMessageChannel) await supabase.removeChannel(globalMessageChannel);
   showScreen('login');
 }
 
@@ -242,21 +475,44 @@ function subscribeFriendsAndCalls() {
       try { await refreshFriends(); await loadFriendRequests(); await renderChatList(); await refreshStoriesStrip(); } catch (e) { console.warn(e); }
     })
     .subscribe();
+
   if (callInboxChannel) supabase.removeChannel(callInboxChannel);
   callInboxChannel = supabase.channel(`call-inbox-${me.id}`)
     .on('postgres_changes', { event:'INSERT', schema:'public', table:'calls', filter:`callee_id=eq.${me.id}` }, payload => {
-      if (payload.new?.status === 'ringing' && !activeCall && !incomingCall) showIncomingCall(payload.new);
+      if (payload.new?.status === 'ringing' && !activeCall && !incomingCall && !blockedIds.has(payload.new.caller_id)) {
+        showIncomingCall(payload.new);
+      }
     })
     .on('postgres_changes', { event:'UPDATE', schema:'public', table:'calls', filter:`callee_id=eq.${me.id}` }, payload => {
       if (incomingCall?.call.id === payload.new.id && payload.new.status !== 'ringing') {
-        $('incoming-call').classList.add('hidden'); incomingCall = null;
+        stopCallRingtone();
+        $('incoming-call').classList.add('hidden');
+        incomingCall = null;
       }
     })
     .on('postgres_changes', { event:'UPDATE', schema:'public', table:'calls', filter:`caller_id=eq.${me.id}` }, payload => {
       if (activeCall?.id === payload.new.id && ['rejected','ended','missed'].includes(payload.new.status)) closeActiveCall(true);
     })
     .subscribe();
+
+  if (globalMessageChannel) supabase.removeChannel(globalMessageChannel);
+  globalMessageChannel = supabase.channel(`global-msg-${me.id}`)
+    .on('postgres_changes', { event:'INSERT', schema:'public', table:'messages' }, async payload => {
+      const msg = payload.new;
+      if (!msg || msg.sender_id === me.id) return;
+      if (blockedIds.has(msg.sender_id)) return;
+      const sender = friends.find(f => f.id === msg.sender_id);
+      if (!sender) return;
+
+      const isViewingThisChat = currentChat?.id === sender.id && !$('chat-screen').classList.contains('hidden') && document.visibilityState === 'visible';
+      if (!isViewingThisChat) {
+        await showSystemChatNotification(sender, msg);
+      }
+      if (activeView === 'chats') renderChatList().catch(() => {});
+    })
+    .subscribe();
 }
+
 async function writePresence(isActive) {
   if (!me || !supabase) return;
   const now = new Date();
@@ -276,13 +532,11 @@ function startHeartbeat() {
       if (currentChat) {
         const fresh = friends.find(f => f.id === currentChat.id);
         if (!fresh) {
-          if (messageChannel) await supabase.removeChannel(messageChannel);
-          if (typingChannel) await supabase.removeChannel(typingChannel);
-          messageChannel = null; typingChannel = null; currentChat = null; currentConversationId = null;
-          showScreen('app'); toast('Akses chat berakhir karena kalian tidak lagi berteman.', 'error');
+          await leaveChatScreen();
+          toast('Akses chat berakhir karena kalian tidak lagi berteman.', 'error');
         } else {
           currentChat = fresh;
-          $('chat-presence').textContent = fresh.is_online ? 'Online' : lastSeenLabel(fresh.last_seen_at);
+          $('chat-presence').textContent = blockedIds.has(fresh.id) ? 'Diblokir' : (fresh.is_online ? 'Online' : lastSeenLabel(fresh.last_seen_at));
         }
       }
       if (activeView === 'chats') await renderChatList();
@@ -304,61 +558,235 @@ function stopHeartbeat() {
   visibilityHandler = null; pageHideHandler = null; focusHandler = null;
 }
 
+/* ============================================================================
+   DASHBOARD CHAT LIST
+   ============================================================================ */
 async function renderChatList() {
   const list = $('chat-list');
   if (!friends.length) {
+    $('archived-banner').classList.add('hidden');
     list.innerHTML = `<div class="empty-state"><div class="empty-icon">✦</div><strong>Belum ada teman</strong> Cari username temanmu, lalu kirim permintaan pertemanan.<br><button class="btn primary small" id="empty-find-friend" style="margin-top:14px">Cari teman</button></div>`;
     $('empty-find-friend')?.addEventListener('click', openFindFriends);
     return;
   }
-  list.innerHTML = '<div class="loading-state">Memuat chat…</div>';
   const { data: conversations } = await supabase.from('conversations').select('id,user_one,user_two,updated_at').or(`user_one.eq.${me.id},user_two.eq.${me.id}`).order('updated_at', { ascending:false });
   const convs = conversations || [];
   const ids = convs.map(c => c.id);
   let lastMessages = [];
   if (ids.length) {
-    const result = await supabase.from('messages').select('id,conversation_id,sender_id,kind,body,caption,created_at,deleted_at').in('conversation_id', ids).order('created_at', { ascending:false }).limit(500);
+    const result = await supabase.from('messages').select('id,conversation_id,sender_id,kind,body,caption,is_view_once,created_at,deleted_at').in('conversation_id', ids).order('created_at', { ascending:false }).limit(500);
     lastMessages = result.data || [];
   }
+  const clearedMap = getChatMetaMap('clearedAt');
   const lastByConversation = new Map();
-  for (const msg of lastMessages) if (!lastByConversation.has(msg.conversation_id)) lastByConversation.set(msg.conversation_id, msg);
+  for (const msg of lastMessages) {
+    if (!lastByConversation.has(msg.conversation_id)) {
+      const otherId = convs.find(c => c.id === msg.conversation_id)?.user_one === me.id
+        ? convs.find(c => c.id === msg.conversation_id)?.user_two
+        : convs.find(c => c.id === msg.conversation_id)?.user_one;
+      const clearedCutoff = clearedMap[otherId];
+      if (!clearedCutoff || new Date(msg.created_at) > new Date(clearedCutoff)) {
+        lastByConversation.set(msg.conversation_id, msg);
+      }
+    }
+  }
   const convByFriend = new Map();
   convs.forEach(c => convByFriend.set(c.user_one === me.id ? c.user_two : c.user_one, c));
-  const ordered = [...friends].sort((a, b) => {
+
+  const pinnedMap = getChatMetaMap('pinnedChats');
+  const archivedMap = getChatMetaMap('archivedChats');
+  const mutedMap = getChatMetaMap('mutedChats');
+
+  const archivedFriends = friends.filter(f => archivedMap[f.id]);
+  const visibleFriends = showArchivedChats ? archivedFriends : friends.filter(f => !archivedMap[f.id]);
+
+  if (archivedFriends.length > 0) {
+    $('archived-banner').classList.remove('hidden');
+    $('archived-banner').innerHTML = `
+      <button type="button" id="toggle-archived-view" class="archived-btn">
+        <span>${showArchivedChats ? '‹ Kembali ke Semua Chat' : `Diarsipkan (${archivedFriends.length})`}</span>
+        <span class="muted tiny">${showArchivedChats ? 'Lihat chat utama' : 'Ketuk untuk buka'}</span>
+      </button>
+    `;
+    $('toggle-archived-view').addEventListener('click', () => {
+      showArchivedChats = !showArchivedChats;
+      renderChatList();
+    });
+  } else {
+    showArchivedChats = false;
+    $('archived-banner').classList.add('hidden');
+  }
+
+  const ordered = [...visibleFriends].sort((a, b) => {
+    const pinA = pinnedMap[a.id] ? 1 : 0;
+    const pinB = pinnedMap[b.id] ? 1 : 0;
+    if (pinA !== pinB) return pinB - pinA;
     const ca = convByFriend.get(a.id), cb = convByFriend.get(b.id);
     return new Date(cb?.updated_at || 0) - new Date(ca?.updated_at || 0) || a.display_name.localeCompare(b.display_name);
   });
-  list.innerHTML = ordered.map((friend, index) => {
+
+  if (!ordered.length) {
+    list.innerHTML = `<div class="empty-state"><strong>Tidak ada chat di bagian ini</strong></div>`;
+    return;
+  }
+
+  list.innerHTML = ordered.map((friend) => {
     const conversation = convByFriend.get(friend.id);
     const last = conversation ? lastByConversation.get(conversation.id) : null;
-    const preview = last ? formatPreview(last) : 'Mulai percakapan';
-    return `<button class="chat-row" data-friend-id="${friend.id}" style="animation-delay:${Math.min(index,8)*35}ms">
-      ${avatarMarkup(friend)}${friend.is_online ? '<span class="online-dot"></span>' : ''}
-      <span class="chat-info"><span class="chat-name-row"><strong>${escapeHtml(friend.display_name)}</strong><small class="chat-time">${last ? timeLabel(last.created_at) : ''}</small></span><span class="chat-preview">${escapeHtml(preview)}</span></span>
+    const preview = blockedIds.has(friend.id) ? 'Pengguna diblokir' : (last ? formatPreview(last) : 'Mulai percakapan');
+    const isPinned = Boolean(pinnedMap[friend.id]);
+    const isMuted = Boolean(mutedMap[friend.id]);
+    return `<button class="chat-row" data-friend-id="${friend.id}">
+      ${avatarMarkup(friend)}${friend.is_online && !blockedIds.has(friend.id) ? '<span class="online-dot"></span>' : ''}
+      <span class="chat-info">
+        <span class="chat-name-row">
+          <strong>${escapeHtml(friend.display_name)} ${isPinned ? '<span class="chat-badge">PIN</span>' : ''} ${isMuted ? '<span class="chat-badge">MUTE</span>' : ''}</strong>
+          <small class="chat-time">${last ? timeLabel(last.created_at) : ''}</small>
+        </span>
+        <span class="chat-preview">${escapeHtml(preview)}</span>
+      </span>
     </button>`;
   }).join('');
-  list.querySelectorAll('[data-friend-id]').forEach(btn => btn.addEventListener('click', () => openChat(btn.dataset.friendId)));
+
+  list.querySelectorAll('[data-friend-id]').forEach(btn => {
+    const fid = btn.dataset.friendId;
+    let pressTimer = null;
+    let longPressed = false;
+
+    btn.addEventListener('pointerdown', () => {
+      longPressed = false;
+      pressTimer = setTimeout(() => {
+        longPressed = true;
+        openChatRowMenu(fid);
+      }, 480);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel', 'touchmove'].forEach(evt => {
+      btn.addEventListener(evt, () => clearTimeout(pressTimer), { passive: true });
+    });
+    btn.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      openChatRowMenu(fid);
+    });
+    btn.addEventListener('click', () => {
+      if (longPressed) return;
+      openChat(fid);
+    });
+  });
 }
 
+function openChatRowMenu(friendId) {
+  const friend = friends.find(f => f.id === friendId);
+  if (!friend) return;
+  const isPinned = Boolean(getChatMetaMap('pinnedChats')[friendId]);
+  const isArchived = Boolean(getChatMetaMap('archivedChats')[friendId]);
+  const isMuted = Boolean(getChatMetaMap('mutedChats')[friendId]);
+
+  openModal(friend.display_name, `
+    <div class="modal-form">
+      <button id="row-act-pin" class="btn secondary">${isPinned ? 'Lepas sematan (Unpin)' : 'Sematkan chat (Pin)'}</button>
+      <button id="row-act-archive" class="btn secondary">${isArchived ? 'Keluarkan dari arsip (Unarchive)' : 'Arsipkan chat'}</button>
+      <button id="row-act-mute" class="btn secondary">${isMuted ? 'Bunyikan notifikasi' : 'Bisukan chat (Mute)'}</button>
+      <button id="row-act-remove" class="btn danger">Hapus teman</button>
+    </div>
+  `);
+
+  $('row-act-pin').addEventListener('click', () => {
+    setChatMetaFlag('pinnedChats', friendId, !isPinned);
+    closeModal();
+    renderChatList();
+    toast(!isPinned ? 'Chat disematkan.' : 'Sematan dilepas.');
+  });
+  $('row-act-archive').addEventListener('click', () => {
+    setChatMetaFlag('archivedChats', friendId, !isArchived);
+    closeModal();
+    renderChatList();
+    toast(!isArchived ? 'Chat diarsipkan.' : 'Chat dikeluarkan dari arsip.');
+  });
+  $('row-act-mute').addEventListener('click', () => {
+    setChatMetaFlag('mutedChats', friendId, !isMuted);
+    closeModal();
+    renderChatList();
+    toast(!isMuted ? 'Notifikasi chat dibisukan.' : 'Notifikasi chat aktif.');
+  });
+  $('row-act-remove').addEventListener('click', async () => {
+    if (!confirm(`Hapus ${friend.display_name} dari teman?`)) return;
+    const { error } = await supabase.rpc('remove_friend', { other_user: friendId });
+    if (error) toast(error.message, 'error');
+    else {
+      closeModal();
+      await refreshFriends();
+      await renderChatList();
+      toast('Teman dihapus.');
+    }
+  });
+}
+
+/* ============================================================================
+   JUMP KE PESAN YANG DI-REPLY / BALASAN STATUS
+   ============================================================================ */
+function jumpToMessage(targetMessageId, statusSnippet = '') {
+  if (targetMessageId) {
+    const row = document.querySelector(`.message-row[data-message-id="${targetMessageId}"]`);
+    if (row) {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const bubble = row.querySelector('.message-bubble');
+      if (bubble) {
+        bubble.classList.remove('jumped');
+        void bubble.offsetWidth;
+        bubble.classList.add('jumped');
+      }
+      return;
+    }
+  }
+  if (statusSnippet) {
+    const clean = statusSnippet.replace(/^\[STATUS_REPLY:([^\]]+)\]\n/, '').trim();
+    const match = currentMessages.find(m => !m.deleted_at && (m.body || '').includes(clean));
+    if (match) {
+      const row = document.querySelector(`.message-row[data-message-id="${match.id}"]`);
+      if (row) {
+        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const bubble = row.querySelector('.message-bubble');
+        if (bubble) {
+          bubble.classList.remove('jumped');
+          void bubble.offsetWidth;
+          bubble.classList.add('jumped');
+        }
+        return;
+      }
+    }
+  }
+  toast('Pesan asli tidak ditemukan di riwayat yang dimuat.');
+}
+
+/* ============================================================================
+   RUANG CHAT
+   ============================================================================ */
 async function openChat(friendId) {
   const friend = friends.find(f => f.id === friendId);
   if (!friend) return toast('Kalian harus berteman dulu.', 'error');
   try {
     const { data: conversationId, error } = await supabase.rpc('get_or_create_conversation', { other_user: friendId });
     if (error) throw error;
-    currentChat = friend; currentConversationId = conversationId; replyTarget = null;
+    currentChat = friend;
+    currentConversationId = conversationId;
+    replyTarget = null;
+    inChatSearchQuery = '';
+    $('in-chat-search-bar').classList.add('hidden');
+    $('in-chat-search-input').value = '';
     $('chat-avatar').innerHTML = avatarMarkup(friend).replace(/^<span class="avatar">|<\/span>$/g, '');
     $('chat-avatar').className = 'avatar';
     $('chat-name').textContent = friend.display_name;
-    $('chat-presence').textContent = friend.is_online ? 'Online' : lastSeenLabel(friend.last_seen_at);
+    $('chat-presence').textContent = blockedIds.has(friend.id) ? 'Diblokir' : (friend.is_online ? 'Online' : lastSeenLabel(friend.last_seen_at));
     $('reply-bar').classList.add('hidden');
     $('message-input').value = '';
-    await renderMessages(true);
+    await renderMessages(true, false);
+
     if (messageChannel) await supabase.removeChannel(messageChannel);
     messageChannel = supabase.channel(`messages-${conversationId}`)
       .on('postgres_changes', { event:'*', schema:'public', table:'messages', filter:`conversation_id=eq.${conversationId}` }, () => renderMessages(false, true))
       .on('postgres_changes', { event:'*', schema:'public', table:'message_reactions' }, () => renderMessages(false, true))
       .subscribe();
+
     if (typingChannel) await supabase.removeChannel(typingChannel);
     typingChannel = supabase.channel(`typing:${conversationId}`, { config:{ private:true, broadcast:{ self:false } } })
       .on('broadcast', { event:'typing' }, payload => {
@@ -369,134 +797,346 @@ async function openChat(friendId) {
         }
       })
       .subscribe();
+
+    history.pushState({ screen: 'chat', friendId }, '');
     showScreen('chat');
-    setTimeout(() => scrollMessagesToBottom(false), 80);
+    setTimeout(() => scrollMessagesToBottom(false), 60);
   } catch (error) { toast(error.message || 'Gagal membuka chat.', 'error'); }
 }
-function scrollMessagesToBottom(smooth = true) {
+
+async function leaveChatScreen() {
+  if (recorder && recorder.state === 'recording') { recordingCanceled = true; recorder.stop(); }
+  if (messageChannel) await supabase.removeChannel(messageChannel); messageChannel = null;
+  if (typingChannel) await supabase.removeChannel(typingChannel); typingChannel = null;
+  currentChat = null;
+  currentConversationId = null;
+  inChatSearchQuery = '';
+  $('in-chat-search-bar').classList.add('hidden');
+  await refreshFriends();
+  await renderChatList();
+  showScreen('app');
+  setView('chats');
+}
+
+function scrollMessagesToBottom(smooth = false) {
   const node = $('chat-message-list');
   if (!node) return;
-  node.scrollTo({ top: node.scrollHeight, behavior: smooth ? 'smooth' : 'instant' });
+  if (smooth) node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
+  else node.scrollTop = node.scrollHeight;
 }
+
 async function getSignedMedia(path, bucket = 'chat-media') {
   if (!path) return null;
   const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 3600);
   if (error) { console.warn(error); return null; }
   return data.signedUrl;
 }
-async function renderMessages(scroll = true, preservePosition = false) {
-  if (!currentConversationId) return;
+
+async function renderMessages(scrollToBottom = true, preservePosition = false) {
+  if (!currentConversationId || !currentChat) return;
   const node = $('chat-message-list');
-  const atBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 120;
-  const { data, error } = await supabase.from('messages').select('id,conversation_id,sender_id,kind,body,caption,media_path,reply_to,edited_at,read_at,deleted_at,created_at').eq('conversation_id', currentConversationId).order('created_at', { ascending:true }).limit(250);
+  const prevScrollTop = node.scrollTop;
+  const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+  const wasNearBottom = distanceFromBottom < 95;
+
+  const { data, error } = await supabase
+    .from('messages')
+    .select('id,conversation_id,sender_id,kind,body,caption,media_path,reply_to,is_view_once,viewed_once_at,edited_at,read_at,deleted_at,created_at')
+    .eq('conversation_id', currentConversationId)
+    .order('created_at', { ascending:true })
+    .limit(300);
   if (error) { toast('Gagal memuat pesan: ' + error.message, 'error'); return; }
-  currentMessages = data || [];
+
+  const clearedCutoff = getChatMetaMap('clearedAt')[currentChat.id];
+  let filtered = (data || []).filter(m => !clearedCutoff || new Date(m.created_at) > new Date(clearedCutoff));
+  if (inChatSearchQuery) {
+    const q = inChatSearchQuery.toLowerCase();
+    filtered = filtered.filter(m => !m.deleted_at && ((m.body || '').toLowerCase().includes(q) || (m.caption || '').toLowerCase().includes(q)));
+  }
+  currentMessages = filtered;
+
   const unreadIds = currentMessages.filter(m => m.sender_id !== me.id && !m.read_at && !m.deleted_at).map(m => m.id);
   if (unreadIds.length) {
-    supabase.from('messages').update({ read_at:new Date().toISOString() }).in('id', unreadIds).then(({ error }) => { if (error) console.warn('Read receipt:', error); });
+    supabase.from('messages').update({ read_at:new Date().toISOString() }).in('id', unreadIds).then(() => {});
   }
+
   const messageIds = currentMessages.map(m => m.id);
   let reactions = [];
   if (messageIds.length) {
     const result = await supabase.from('message_reactions').select('id,message_id,user_id,emoji').in('message_id', messageIds);
     reactions = result.data || [];
   }
+
   const byId = new Map(currentMessages.map(m => [m.id, m]));
   const mediaUrls = new Map();
   for (const msg of currentMessages) {
     if (msg.media_path && !msg.deleted_at) {
+      if (msg.is_view_once && msg.viewed_once_at) continue;
       const bucket = msg.kind === 'sticker' ? 'stickers' : 'chat-media';
-      let url = bucket === 'stickers' ? supabase.storage.from(bucket).getPublicUrl(msg.media_path).data.publicUrl : await getSignedMedia(msg.media_path, bucket);
+      const url = bucket === 'stickers'
+        ? supabase.storage.from(bucket).getPublicUrl(msg.media_path).data.publicUrl
+        : await getSignedMedia(msg.media_path, bucket);
       mediaUrls.set(msg.id, url);
     }
   }
+
   const reactionMap = new Map();
-  reactions.forEach(r => { const list = reactionMap.get(r.message_id) || []; list.push(r); reactionMap.set(r.message_id, list); });
-  node.innerHTML = `<div class="message-date-pill">Percakapan pribadi</div>` + currentMessages.map(msg => {
+  reactions.forEach(r => {
+    const list = reactionMap.get(r.message_id) || [];
+    list.push(r);
+    reactionMap.set(r.message_id, list);
+  });
+
+  node.innerHTML = `<div class="message-date-pill">${inChatSearchQuery ? `Hasil pencarian: "${escapeHtml(inChatSearchQuery)}"` : 'Percakapan pribadi'}</div>` + currentMessages.map(msg => {
     const mine = msg.sender_id === me.id;
-    if (msg.deleted_at) return `<article class="message-row ${mine?'mine':''}" data-message-id="${msg.id}"><div class="message-bubble"><span class="message-body"><i>Pesan ini dihapus</i></span></div></article>`;
+    if (msg.deleted_at) {
+      return `<article class="message-row ${mine?'mine':''}" data-message-id="${msg.id}"><div class="message-bubble"><span class="message-body"><i>Pesan ini dihapus</i></span></div></article>`;
+    }
+
     const reply = msg.reply_to ? byId.get(msg.reply_to) : null;
     const replyText = reply ? (reply.deleted_at ? 'Pesan dihapus' : (reply.body || reply.caption || (reply.kind === 'image' ? 'Foto' : reply.kind === 'audio' ? 'Voice note' : 'Lampiran'))) : '';
     const url = mediaUrls.get(msg.id);
+    const rawFileName = msg.media_path ? msg.media_path.split('/').pop().replace(/^[0-9a-f-]{36}-/, '') : 'berkas';
+
     let mediaHtml = '';
-    if (url && msg.kind === 'image') mediaHtml = `<img class="message-media" src="${escapeHtml(url)}" alt="Foto" loading="lazy">`;
-    else if (url && msg.kind === 'video') mediaHtml = `<video class="message-media" controls playsinline preload="metadata" src="${escapeHtml(url)}"></video>`;
-    else if (url && msg.kind === 'audio') mediaHtml = `<audio class="message-audio" controls preload="metadata" src="${escapeHtml(url)}"></audio>`;
-    else if (url && msg.kind === 'sticker') mediaHtml = `<img class="message-sticker" src="${escapeHtml(url)}" alt="Stiker">`;
-    else if (url && msg.kind === 'file') mediaHtml = `<a class="message-file-link" href="${escapeHtml(url)}" target="_blank" rel="noopener">📎 Buka lampiran</a>`;
+    if (msg.is_view_once) {
+      if (msg.viewed_once_at) {
+        mediaHtml = `<div class="view-once-pill opened"><span class="view-once-icon">①</span><span>Dibuka</span></div>`;
+      } else if (mine) {
+        mediaHtml = `<div class="view-once-pill opened"><span class="view-once-icon">①</span><span>${msg.kind === 'video' ? 'Video sekali lihat terkirim' : 'Foto sekali lihat terkirim'}</span></div>`;
+      } else {
+        mediaHtml = `<div class="view-once-pill" data-open-view-once="${msg.id}"><span class="view-once-icon">①</span><span>${msg.kind === 'video' ? 'Video sekali lihat · Ketuk untuk buka' : 'Foto sekali lihat · Ketuk untuk buka'}</span></div>`;
+      }
+    } else if (url && msg.kind === 'image') {
+      mediaHtml = `<div class="message-media-wrap" data-open-media="${msg.id}"><img class="message-media" src="${escapeHtml(url)}" alt="Foto" loading="lazy"></div>`;
+    } else if (url && msg.kind === 'video') {
+      mediaHtml = `<div class="message-media-wrap" data-open-media="${msg.id}"><video class="message-media" preload="metadata" playsinline muted src="${escapeHtml(url)}"></video><div class="video-play-badge">▶</div></div>`;
+    } else if (url && msg.kind === 'audio') {
+      mediaHtml = `<div class="audio-card"><audio class="message-audio" controls preload="metadata" src="${escapeHtml(url)}"></audio><a class="media-dl-link" href="${escapeHtml(url)}" download="${escapeHtml(rawFileName)}">Simpan audio</a></div>`;
+    } else if (url && msg.kind === 'sticker') {
+      mediaHtml = `<img class="message-sticker" src="${escapeHtml(url)}" alt="Stiker">`;
+    } else if (url && msg.kind === 'file') {
+      mediaHtml = `<div class="message-file-box"><span class="message-file-link">${escapeHtml(rawFileName)}</span><a class="media-dl-link" href="${escapeHtml(url)}" download="${escapeHtml(rawFileName)}">Unduh</a></div>`;
+    }
 
     let body = '';
     if (msg.kind === 'text') {
       const statusPrefixMatch = msg.body.match(/^\[STATUS_REPLY:([^\]]+)\]\n([\s\S]*)$/);
       if (statusPrefixMatch) {
-        body = `<div class="message-status-quote"><strong>◉ Balasan Status</strong><span>${escapeHtml(statusPrefixMatch[1])}</span></div><div class="message-body">${escapeHtml(statusPrefixMatch[2])}</div>`;
+        body = `<div class="message-status-quote" data-jump-status="${escapeHtml(statusPrefixMatch[1])}"><strong>Balasan Status</strong><span>${escapeHtml(statusPrefixMatch[1])}</span></div><div class="message-body">${escapeHtml(msg.body.replace(/^\[STATUS_REPLY:[^\]]+\]\n/, ''))}</div>`;
       } else {
         body = `<div class="message-body">${escapeHtml(msg.body)}</div>`;
       }
     }
-    const caption = msg.caption ? `<div class="message-caption">${escapeHtml(msg.caption)}</div>` : '';
+    const caption = (!msg.is_view_once && msg.caption) ? `<div class="message-caption">${escapeHtml(msg.caption)}</div>` : '';
+
     const grouped = new Map();
-    (reactionMap.get(msg.id) || []).forEach(r => { const item = grouped.get(r.emoji) || { count:0, mine:false }; item.count++; if (r.user_id === me.id) item.mine = true; grouped.set(r.emoji, item); });
+    (reactionMap.get(msg.id) || []).forEach(r => {
+      const item = grouped.get(r.emoji) || { count:0, mine:false };
+      item.count++;
+      if (r.user_id === me.id) item.mine = true;
+      grouped.set(r.emoji, item);
+    });
     const reactionHtml = grouped.size ? `<div class="reaction-line">${[...grouped].map(([emoji, v]) => `<button class="reaction-chip" data-react-message="${msg.id}" data-react-emoji="${escapeHtml(emoji)}">${escapeHtml(emoji)} ${v.count}</button>`).join('')}</div>` : '';
-    return `<article class="message-row ${mine?'mine':''}" data-message-id="${msg.id}" data-mine="${mine}"><div class="message-bubble">${reply ? `<div class="message-reply-ref"><strong>${reply.sender_id === me.id ? 'You' : escapeHtml(currentChat.display_name)}</strong><span>${escapeHtml(replyText.slice(0, 100))}</span></div>` : ''}${mediaHtml}${body}${caption}<div class="message-meta">${msg.edited_at ? '<span class="message-edited">diedit</span>' : ''}<span>${timeLabel(msg.created_at)}</span>${mine ? `<span>${msg.read_at ? '✓✓' : '✓'}</span>` : ''}</div></div>${reactionHtml}</article>`;
+
+    return `<article class="message-row ${mine?'mine':''}" data-message-id="${msg.id}" data-mine="${mine}">
+      <div class="message-bubble">
+        ${reply ? `<div class="message-reply-ref" data-jump-message="${escapeHtml(reply.id)}"><strong>${reply.sender_id === me.id ? 'You' : escapeHtml(currentChat.display_name)}</strong><span>${escapeHtml(replyText.slice(0, 100))}</span></div>` : ''}
+        ${mediaHtml}${body}${caption}
+        <div class="message-meta">${msg.edited_at ? '<span class="message-edited">diedit</span>' : ''}<span>${timeLabel(msg.created_at)}</span>${mine ? `<span>${msg.read_at ? '✓✓' : '✓'}</span>` : ''}</div>
+      </div>
+      ${reactionHtml}
+    </article>`;
   }).join('');
-  node.querySelectorAll('[data-react-message]').forEach(btn => btn.addEventListener('click', () => toggleReaction(btn.dataset.reactMessage, btn.dataset.reactEmoji)));
-  if (scroll || (preservePosition && atBottom)) scrollMessagesToBottom(false);
+
+  node.querySelectorAll('[data-jump-message]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      jumpToMessage(el.dataset.jumpMessage);
+    });
+  });
+
+  node.querySelectorAll('[data-jump-status]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      jumpToMessage(null, el.dataset.jumpStatus);
+    });
+  });
+
+  node.querySelectorAll('[data-react-message]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleReaction(btn.dataset.reactMessage, btn.dataset.reactEmoji);
+    });
+  });
+
+  node.querySelectorAll('[data-open-media]').forEach(el => {
+    el.addEventListener('click', () => {
+      const msg = currentMessages.find(m => m.id === el.dataset.openMedia);
+      const url = mediaUrls.get(msg?.id);
+      if (msg && url) openMediaLightbox(msg, url, false);
+    });
+  });
+
+  node.querySelectorAll('[data-open-view-once]').forEach(el => {
+    el.addEventListener('click', async () => {
+      const msg = currentMessages.find(m => m.id === el.dataset.openViewOnce);
+      const url = mediaUrls.get(msg?.id);
+      if (!msg || !url) return;
+      await supabase.from('messages').update({ viewed_once_at: new Date().toISOString() }).eq('id', msg.id);
+      openMediaLightbox(msg, url, true);
+      renderMessages(false, true);
+    });
+  });
+
+  if (scrollToBottom) {
+    node.scrollTop = node.scrollHeight;
+  } else if (preservePosition) {
+    if (wasNearBottom) node.scrollTop = node.scrollHeight;
+    else node.scrollTop = prevScrollTop;
+  }
 }
+
+function openMediaLightbox(msg, url, isViewOnce = false) {
+  const rawName = msg.media_path ? msg.media_path.split('/').pop().replace(/^[0-9a-f-]{36}-/, '') : `putxz-${Date.now()}`;
+  $('lightbox-title').textContent = isViewOnce ? '① Media Sekali Lihat (Privasi)' : (msg.kind === 'video' ? 'Video' : 'Foto');
+  $('lightbox-subtitle').textContent = isViewOnce ? 'Otomatis tertutup jika keluar layar' : dateTimeLabel(msg.created_at);
+
+  const dlBtn = $('lightbox-download');
+  if (isViewOnce) {
+    dlBtn.classList.add('hidden');
+    dlBtn.removeAttribute('href');
+  } else {
+    dlBtn.classList.remove('hidden');
+    dlBtn.href = url;
+    dlBtn.download = rawName;
+  }
+
+  const stage = $('lightbox-stage');
+  if (msg.kind === 'video') {
+    stage.innerHTML = `<video src="${escapeHtml(url)}" controls autoplay playsinline ${isViewOnce ? 'controlsList="nodownload"' : ''} oncontextmenu="return false"></video>`;
+  } else {
+    stage.innerHTML = `<img src="${escapeHtml(url)}" alt="Media" draggable="false" oncontextmenu="return false">`;
+  }
+
+  const cap = $('lightbox-caption');
+  if (msg.caption) {
+    cap.textContent = msg.caption;
+    cap.classList.remove('hidden');
+  } else {
+    cap.classList.add('hidden');
+  }
+
+  activeLightboxState = { isViewOnce };
+  $('media-lightbox').classList.remove('hidden');
+  history.pushState({ screen: 'lightbox' }, '');
+}
+
+function closeLightbox() {
+  const stage = $('lightbox-stage');
+  const vid = stage.querySelector('video');
+  if (vid) { try { vid.pause(); vid.src = ''; } catch {} }
+  stage.innerHTML = '';
+  activeLightboxState = null;
+  $('media-lightbox').classList.add('hidden');
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && activeLightboxState?.isViewOnce) {
+    closeLightbox();
+    toast('Media sekali lihat ditutup demi privasi.');
+  }
+});
+window.addEventListener('blur', () => {
+  if (activeLightboxState?.isViewOnce) {
+    closeLightbox();
+  }
+});
+
 function setReply(messageId) {
   const msg = currentMessages.find(m => m.id === messageId);
   if (!msg) return;
   replyTarget = msg;
-  const text = msg.body || msg.caption || ({ image:'Foto', video:'Video', audio:'Voice note', file:'Lampiran', sticker:'Stiker' }[msg.kind] || 'Pesan');
+  const text = msg.body || msg.caption || ({ image:'Foto', video:'Video', audio:'Voice note', file:'Berkas', sticker:'Stiker' }[msg.kind] || 'Pesan');
   $('reply-text').textContent = text.slice(0, 120);
   $('reply-bar').classList.remove('hidden');
   $('message-input').focus();
 }
-async function sendMessage({ body = '', kind = 'text', caption = '', media_path = null, reply_to = null }) {
+
+async function sendMessage({ body = '', kind = 'text', caption = '', media_path = null, reply_to = null, is_view_once = false }) {
   if (!currentConversationId) throw new Error('Buka chat terlebih dahulu.');
-  const row = { conversation_id:currentConversationId, sender_id:me.id, kind, body, caption, media_path, reply_to };
+  if (currentChat && blockedIds.has(currentChat.id)) throw new Error('Buka blokir teman ini dulu untuk mengirim pesan.');
+  const row = { conversation_id:currentConversationId, sender_id:me.id, kind, body, caption, media_path, reply_to, is_view_once };
   const { error } = await supabase.from('messages').insert(row);
   if (error) throw error;
-  await renderMessages(true);
+  await renderMessages(true, false);
   $('message-input').value = '';
   $('message-input').style.height = '40px';
   replyTarget = null; $('reply-bar').classList.add('hidden');
   renderChatList().catch(console.warn);
 }
+
 async function sendTypingSignal() {
   if (!typingChannel || !currentConversationId) return;
   const now = Date.now(); if (now - lastTypingAt < 1000) return; lastTypingAt = now;
-  try { await typingChannel.send({ type:'broadcast', event:'typing', payload:{ user_id:me.id } }); } catch (e) { console.debug(e); }
+  try { await typingChannel.send({ type:'broadcast', event:'typing', payload:{ user_id:me.id } }); } catch {}
 }
 
-async function uploadChatFile(file, forcedKind = null, caption = '') {
+async function uploadChatFile(file, forcedKind = null, caption = '', isViewOnce = false) {
   if (!file) return;
   if (file.size > 50 * 1024 * 1024) throw new Error('Ukuran file maksimal 50 MB.');
   const detected = detectMediaKindAndMime(file);
   const kind = forcedKind || detected.kind;
   const safeName = (file.name || `media-${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80);
   const path = `${currentConversationId}/${me.id}/${crypto.randomUUID()}-${safeName}`;
-  const { error } = await supabase.storage.from('chat-media').upload(path, file, { contentType: detected.contentType, upsert: false });
-  if (error) throw error;
-  await sendMessage({ kind, caption, media_path: path, reply_to: replyTarget?.id || null });
+  const { error } = await supabase.storage.from('chat-media').upload(path, file, {
+    contentType: detected.contentType,
+    upsert: false
+  });
+  if (error) throw new Error(`Gagal unggah (${error.message})`);
+  await sendMessage({
+    kind,
+    caption,
+    media_path: path,
+    reply_to: replyTarget?.id || null,
+    is_view_once: isViewOnce && ['image', 'video'].includes(kind)
+  });
 }
+
 function showMediaCaptionDialog(file) {
   const detected = detectMediaKindAndMime(file);
   if (!['image', 'video'].includes(detected.kind)) {
-    return toast('Pilih file foto atau video.', 'error');
+    uploadChatFile(file).then(() => toast('Berkas terkirim.', 'success')).catch(err => toast(err.message, 'error'));
+    return;
   }
   const previewUrl = URL.createObjectURL(file);
   const preview = detected.kind === 'image'
     ? `<img class="media-preview" src="${previewUrl}" alt="Preview">`
     : `<video class="media-preview" src="${previewUrl}" controls playsinline muted></video>`;
-  openModal('Kirim media', `<div class="modal-form">${preview}<label>Caption<textarea id="media-caption" class="field-textarea" maxlength="1000" placeholder="Tambahkan caption..."></textarea></label><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="send-media-confirm" class="btn primary">Kirim</button></div></div>`);
+
+  openModal('Kirim media', `
+    <div class="modal-form">
+      ${preview}
+      <label class="view-once-toggle">
+        <span>① Sekali Lihat (hapus otomatis setelah dibuka)</span>
+        <input id="media-view-once" class="switch" type="checkbox">
+      </label>
+      <label>Caption<textarea id="media-caption" class="field-textarea" maxlength="1000" placeholder="Tambahkan caption..."></textarea></label>
+      <div class="modal-actions">
+        <button class="btn secondary" data-close-modal>Batal</button>
+        <button id="send-media-confirm" class="btn primary">Kirim</button>
+      </div>
+    </div>
+  `);
+
   $('send-media-confirm').addEventListener('click', async e => {
     const button = e.currentTarget; setBusy(button, true, 'Mengirim…');
     try {
-      await uploadChatFile(file, detected.kind, $('media-caption').value.trim());
+      const viewOnce = $('media-view-once').checked;
+      await uploadChatFile(file, detected.kind, $('media-caption').value.trim(), viewOnce);
       URL.revokeObjectURL(previewUrl);
       closeModal();
-      toast('Media terkirim.', 'success');
+      toast(viewOnce ? 'Media sekali lihat terkirim.' : 'Media terkirim.', 'success');
     } catch (err) {
       toast(err.message, 'error');
       setBusy(button, false);
@@ -504,6 +1144,84 @@ function showMediaCaptionDialog(file) {
   });
 }
 
+/* ============================================================================
+   MENU TITIK TIGA POJOK KANAN ATAS DI CHAT
+   ============================================================================ */
+function openInChatMenu() {
+  if (!currentChat) return;
+  const isBlocked = blockedIds.has(currentChat.id);
+  const isMuted = Boolean(getChatMetaMap('mutedChats')[currentChat.id]);
+
+  openModal('Opsi Chat', `
+    <div class="modal-form">
+      <button id="opt-chat-profile" class="btn secondary">Lihat profil & media bersama</button>
+      <button id="opt-chat-search" class="btn secondary">Cari pesan di chat</button>
+      <button id="opt-chat-mute" class="btn secondary">${isMuted ? 'Bunyikan notifikasi' : 'Bisukan notifikasi'}</button>
+      <button id="opt-chat-clear" class="btn secondary">Bersihkan chat (untuk saya)</button>
+      <button id="opt-chat-block" class="btn danger">${isBlocked ? 'Buka blokir pengguna' : 'Blokir pengguna'}</button>
+      <button id="opt-chat-remove" class="btn danger">Hapus teman</button>
+    </div>
+  `);
+
+  $('opt-chat-profile').addEventListener('click', async () => {
+    closeModal();
+    const { data } = await supabase.rpc('search_users', { search_text: currentChat.username });
+    const person = (data || []).find(p => p.id === currentChat.id) || { ...currentChat, friend_state: 'friend' };
+    showPublicProfile(person);
+  });
+  $('opt-chat-search').addEventListener('click', () => {
+    closeModal();
+    $('in-chat-search-bar').classList.remove('hidden');
+    $('in-chat-search-input').focus();
+  });
+  $('opt-chat-mute').addEventListener('click', () => {
+    setChatMetaFlag('mutedChats', currentChat.id, !isMuted);
+    closeModal();
+    toast(!isMuted ? 'Notifikasi chat dibisukan.' : 'Notifikasi chat aktif.');
+  });
+  $('opt-chat-clear').addEventListener('click', () => {
+    if (!confirm('Bersihkan semua riwayat chat di layar kamu? (Pesan di HP lawan tidak terhapus)')) return;
+    setChatMetaFlag('clearedAt', currentChat.id, new Date().toISOString());
+    closeModal();
+    renderMessages(true, false);
+    renderChatList();
+    toast('Chat dibersihkan untuk kamu.');
+  });
+  $('opt-chat-block').addEventListener('click', async () => {
+    closeModal();
+    await toggleBlockUser(currentChat.id, currentChat.display_name);
+  });
+  $('opt-chat-remove').addEventListener('click', async () => {
+    if (!confirm(`Hapus ${currentChat.display_name} dari teman?`)) return;
+    const { error } = await supabase.rpc('remove_friend', { other_user: currentChat.id });
+    if (error) toast(error.message, 'error');
+    else { closeModal(); await leaveChatScreen(); toast('Teman dihapus.'); }
+  });
+}
+
+async function toggleBlockUser(userId, displayName) {
+  const isBlocked = blockedIds.has(userId);
+  if (isBlocked) {
+    const { error } = await supabase.from('blocked_users').delete().eq('blocker_id', me.id).eq('blocked_id', userId);
+    if (error) return toast(error.message, 'error');
+    blockedIds.delete(userId);
+    toast(`${displayName} tidak lagi diblokir.`, 'success');
+  } else {
+    if (!confirm(`Blokir ${displayName}? Kalian tidak akan bisa saling mengirim pesan atau menelepon.`)) return;
+    const { error } = await supabase.from('blocked_users').insert({ blocker_id: me.id, blocked_id: userId });
+    if (error) return toast(error.message, 'error');
+    blockedIds.add(userId);
+    toast(`${displayName} telah diblokir.`);
+  }
+  if (currentChat?.id === userId) {
+    $('chat-presence').textContent = blockedIds.has(userId) ? 'Diblokir' : (currentChat.is_online ? 'Online' : lastSeenLabel(currentChat.last_seen_at));
+  }
+  renderChatList();
+}
+
+/* ============================================================================
+   PROFIL PENGGUNA + MEDIA, BERKAS & AUDIO
+   ============================================================================ */
 function openFindFriends() {
   openModal('Cari teman', `<div class="modal-form"><label>Username atau nama<input id="friend-search-modal" class="field-input" placeholder="Cari @username..."></label><div id="friend-search-modal-results" class="search-results"></div><p class="modal-help">Profil bisa dilihat publik. Chat, status, dan panggilan hanya tersedia setelah permintaan teman diterima.</p></div>`);
   const input = $('friend-search-modal'); let timer;
@@ -520,27 +1238,132 @@ async function searchUsers(query, target) {
   target.innerHTML = data.map(u => `<div class="search-result">${avatarMarkup(u)}<div class="search-result-main"><strong>${escapeHtml(u.display_name)}</strong><small>@${escapeHtml(u.username)}</small></div><button class="btn secondary small" data-profile-id="${u.id}">Lihat</button></div>`).join('');
   target.querySelectorAll('[data-profile-id]').forEach(btn => btn.addEventListener('click', () => showPublicProfile(data.find(u => u.id === btn.dataset.profileId))));
 }
+
 async function showPublicProfile(person) {
   if (!person) return;
+  const isBlocked = blockedIds.has(person.id);
   let action = '';
   if (person.friend_state === 'none') action = `<button id="profile-add-friend" class="btn primary">＋ Tambah teman</button>`;
   if (person.friend_state === 'outgoing') action = '<button class="btn secondary" disabled>Permintaan terkirim</button>';
   if (person.friend_state === 'incoming') action = `<button id="profile-add-friend" class="btn primary">Add back</button>`;
-  if (person.friend_state === 'friend') action = `<button id="profile-open-chat" class="btn primary">Chat</button><button id="profile-remove-friend" class="btn secondary">Hapus teman</button>`;
-  const presence = person.friend_state === 'friend' ? (person.is_online ? '● Online' : lastSeenLabel(person.last_seen_at)) : 'Status aktivitas hanya terlihat oleh teman';
-  openModal('Profil', `<div class="profile-modal">${avatarMarkup(person)}<h3>${escapeHtml(person.display_name)}</h3><p>@${escapeHtml(person.username)}</p><p>${escapeHtml(person.bio || 'Belum ada bio.')}</p><p>${escapeHtml(presence)}</p><div class="profile-actions">${action}</div></div>`);
+  if (person.friend_state === 'friend') {
+    action = `
+      <button id="profile-open-chat" class="btn primary">Chat</button>
+      <button id="profile-block-user" class="btn danger">${isBlocked ? 'Buka Blokir' : 'Blokir'}</button>
+      <button id="profile-remove-friend" class="btn secondary">Hapus teman</button>
+    `;
+  }
+  const presence = person.friend_state === 'friend'
+    ? (isBlocked ? 'Pengguna diblokir' : (person.is_online ? 'Online' : lastSeenLabel(person.last_seen_at)))
+    : 'Status aktivitas hanya terlihat oleh teman';
+
+  openModal('Profil', `
+    <div class="profile-modal">
+      ${avatarMarkup(person)}
+      <h3>${escapeHtml(person.display_name)}</h3>
+      <p>@${escapeHtml(person.username)}</p>
+      <p>${escapeHtml(person.bio || 'Belum ada bio.')}</p>
+      <p>${escapeHtml(presence)}</p>
+      <div class="profile-actions">${action}</div>
+      ${person.friend_state === 'friend' ? `
+        <div class="shared-tabs">
+          <button type="button" class="shared-tab active" data-shared-tab="media">Media</button>
+          <button type="button" class="shared-tab" data-shared-tab="file">Berkas</button>
+          <button type="button" class="shared-tab" data-shared-tab="audio">Audio</button>
+        </div>
+        <div id="shared-media-container"><div class="loading-state">Memuat riwayat media…</div></div>
+      ` : ''}
+    </div>
+  `);
+
   $('profile-add-friend')?.addEventListener('click', async () => { try { const { data, error } = await supabase.rpc('request_friend', { target_user: person.id }); if (error) throw error; toast(data === 'accepted' ? 'Sekarang kalian berteman!' : 'Permintaan teman terkirim.', 'success'); closeModal(); await refreshFriends(); await loadFriendRequests(); } catch (e) { toast(e.message, 'error'); } });
   $('profile-open-chat')?.addEventListener('click', () => { closeModal(); openChat(person.id); });
+  $('profile-block-user')?.addEventListener('click', async () => { await toggleBlockUser(person.id, person.display_name); closeModal(); });
   $('profile-remove-friend')?.addEventListener('click', async () => { if (!confirm(`Hapus ${person.display_name} dari teman?`)) return; const { error } = await supabase.rpc('remove_friend', { other_user: person.id }); if (error) toast(error.message, 'error'); else { toast('Teman dihapus.'); closeModal(); await refreshFriends(); await renderChatList(); } });
+
+  if (person.friend_state === 'friend') {
+    await loadSharedProfileMedia(person.id);
+  }
 }
+
+async function loadSharedProfileMedia(friendId) {
+  const container = $('shared-media-container');
+  if (!container) return;
+  try {
+    const { data: convId } = await supabase.rpc('get_or_create_conversation', { other_user: friendId });
+    if (!convId) { container.innerHTML = '<p class="modal-help">Belum ada media.</p>'; return; }
+
+    const { data: rows } = await supabase
+      .from('messages')
+      .select('id,kind,media_path,caption,created_at,deleted_at,is_view_once')
+      .eq('conversation_id', convId)
+      .is('deleted_at', null)
+      .eq('is_view_once', false)
+      .in('kind', ['image', 'video', 'file', 'audio'])
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    const items = [];
+    for (const r of (rows || [])) {
+      if (!r.media_path) continue;
+      const url = await getSignedMedia(r.media_path, 'chat-media');
+      if (url) items.push({ ...r, url, fileName: r.media_path.split('/').pop().replace(/^[0-9a-f-]{36}-/, '') });
+    }
+
+    const renderTab = (tab) => {
+      document.querySelectorAll('[data-shared-tab]').forEach(b => b.classList.toggle('active', b.dataset.sharedTab === tab));
+      if (tab === 'media') {
+        const list = items.filter(i => i.kind === 'image' || i.kind === 'video');
+        if (!list.length) { container.innerHTML = '<p class="modal-help" style="padding:14px 0">Belum ada foto atau video.</p>'; return; }
+        container.innerHTML = `<div class="shared-grid">${list.map(i => `
+          <div class="shared-thumb" data-shared-open="${i.id}">
+            ${i.kind === 'video' ? `<video src="${escapeHtml(i.url)}" muted preload="metadata"></video>` : `<img src="${escapeHtml(i.url)}" alt="Media" loading="lazy">`}
+          </div>
+        `).join('')}</div>`;
+        container.querySelectorAll('[data-shared-open]').forEach(el => {
+          el.addEventListener('click', () => {
+            const found = list.find(x => x.id === el.dataset.sharedOpen);
+            if (found) openMediaLightbox(found, found.url, false);
+          });
+        });
+      } else if (tab === 'file') {
+        const list = items.filter(i => i.kind === 'file');
+        if (!list.length) { container.innerHTML = '<p class="modal-help" style="padding:14px 0">Belum ada berkas.</p>'; return; }
+        container.innerHTML = `<div class="shared-list">${list.map(i => `
+          <div class="shared-item-row">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(i.fileName)}</span>
+            <a class="btn secondary small" href="${escapeHtml(i.url)}" download="${escapeHtml(i.fileName)}">Unduh</a>
+          </div>
+        `).join('')}</div>`;
+      } else {
+        const list = items.filter(i => i.kind === 'audio');
+        if (!list.length) { container.innerHTML = '<p class="modal-help" style="padding:14px 0">Belum ada audio.</p>'; return; }
+        container.innerHTML = `<div class="shared-list">${list.map(i => `
+          <div class="shared-item-row" style="flex-direction:column;align-items:stretch">
+            <small class="muted">${dateTimeLabel(i.created_at)}</small>
+            <audio controls preload="metadata" src="${escapeHtml(i.url)}" style="width:100%;height:36px"></audio>
+          </div>
+        `).join('')}</div>`;
+      }
+    };
+
+    document.querySelectorAll('[data-shared-tab]').forEach(btn => {
+      btn.addEventListener('click', () => renderTab(btn.dataset.sharedTab));
+    });
+    renderTab('media');
+  } catch (e) {
+    container.innerHTML = `<p class="modal-help">${escapeHtml(e.message)}</p>`;
+  }
+}
+
 async function showFriendRequests() {
   await loadFriendRequests();
-  openModal('Permintaan teman', friendRequestRows.length ? friendRequestRows.map(r => `<div class="search-result">${avatarMarkup(r)}<div class="search-result-main"><strong>${escapeHtml(r.display_name)}</strong><small>@${escapeHtml(r.username)}</small></div><button class="btn primary small" data-accept-request="${r.id}">Terima</button></div>`).join('') : '<div class="empty-state"><div class="empty-icon">♡</div><strong>Belum ada permintaan</strong>Tidak ada permintaan teman baru.</div>');
+  openModal('Permintaan teman', friendRequestRows.length ? friendRequestRows.map(r => `<div class="search-result">${avatarMarkup(r)}<div class="search-result-main"><strong>${escapeHtml(r.display_name)}</strong><small>@${escapeHtml(r.username)}</small></div><button class="btn primary small" data-accept-request="${r.id}">Terima</button></div>`).join('') : '<div class="empty-state"><div class="empty-icon">✦</div><strong>Belum ada permintaan</strong>Tidak ada permintaan teman baru.</div>');
   $('modal-card').querySelectorAll('[data-accept-request]').forEach(btn => btn.addEventListener('click', async () => { const { error } = await supabase.rpc('respond_friend_request', { request_id: btn.dataset.acceptRequest, accept_request: true }); if (error) toast(error.message, 'error'); else { toast('Permintaan diterima.', 'success'); await refreshFriends(); await loadFriendRequests(); await renderChatList(); showFriendRequests(); } }));
 }
 
 /* ============================================================================
-   STATUS (SW) ALA WHATSAPP
+   STATUS (SW)
    ============================================================================ */
 async function refreshStoriesStrip() {
   const { data, error } = await supabase
@@ -567,13 +1390,13 @@ async function refreshStoriesStrip() {
     own: true
   });
   for (const [userId, userStatuses] of grouped) {
-    if (userId === me.id) continue;
+    if (userId === me.id || blockedIds.has(userId)) continue;
     const friend = friends.find(f => f.id === userId);
     if (friend) statusUsers.push({ ...friend, statuses: userStatuses, own: false });
   }
   const strip = $('stories-strip');
-  strip.innerHTML = statusUsers.map((u, i) => `
-    <button class="story-item ${u.own && !u.statuses.length ? 'story-own' : ''}" data-story-user="${u.id}" style="animation-delay:${i * 35}ms">
+  strip.innerHTML = statusUsers.map((u) => `
+    <button class="story-item ${u.own && !u.statuses.length ? 'story-own' : ''}" data-story-user="${u.id}">
       <span class="story-ring ${u.own && !u.statuses.length ? 'seen' : ''}">${avatarMarkup(u)}</span>
       <span>${escapeHtml(u.own ? 'Status saya' : u.display_name.split(' ')[0])}</span>
     </button>
@@ -598,6 +1421,7 @@ async function loadStatuses() {
 
   const grouped = new Map();
   for (const status of (data || [])) {
+    if (status.user_id !== me.id && blockedIds.has(status.user_id)) continue;
     const who = status.user_id === me.id ? profile : friends.find(f => f.id === status.user_id);
     if (!who) continue;
     const entry = grouped.get(status.user_id) || { who, statuses: [] };
@@ -628,7 +1452,7 @@ async function loadStatuses() {
 }
 
 async function createStatus() {
-  openModal('Buat status', `<div class="modal-form"><label>Isi teks / caption<textarea id="status-body" class="field-textarea" maxlength="1000" placeholder="Apa yang sedang terjadi?"></textarea></label><label>Foto atau video (opsional)<input id="status-file" class="field-input" type="file" accept="image/*,video/*,.mp4,.mov,.mkv,.webm,.3gp,.m4v"></label><label>Warna latar (untuk status teks)<select id="status-background" class="field-select"><option value="#6c42d9">Ungu</option><option value="#176c70">Teal</option><option value="#be5a77">Pink</option><option value="#24212b">Hitam</option></select></label><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="status-publish" class="btn primary">Bagikan</button></div></div>`);
+  openModal('Buat status', `<div class="modal-form"><label>Isi teks / caption<textarea id="status-body" class="field-textarea" maxlength="1000" placeholder="Apa yang sedang terjadi?"></textarea></label><label>Foto atau video (opsional)<input id="status-file" class="field-input" type="file" accept="image/*,video/*,*/*"></label><label>Warna latar (untuk status teks)<select id="status-background" class="field-select"><option value="#6c42d9">Ungu</option><option value="#176c70">Teal</option><option value="#be5a77">Pink</option><option value="#24212b">Hitam</option></select></label><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="status-publish" class="btn primary">Bagikan</button></div></div>`);
   $('status-publish').addEventListener('click', async e => {
     const btn = e.currentTarget; setBusy(btn, true, 'Mengunggah…');
     try {
@@ -650,7 +1474,7 @@ async function createStatus() {
           contentType: detected.contentType,
           upsert: false
         });
-        if (error) throw error;
+        if (error) throw new Error(`Gagal unggah status (${error.message})`);
       }
       const { error } = await supabase.from('status_updates').insert({
         user_id: me.id,
@@ -702,14 +1526,12 @@ async function recordStatusView(status) {
       { status_id: status.id, viewer_id: me.id, viewed_at: new Date().toISOString() },
       { onConflict: 'status_id,viewer_id' }
     );
-  } catch (e) { console.debug('Status view upsert:', e); }
+  } catch {}
 }
 
 async function fetchStatusViewers(statusId) {
   const rpcRes = await supabase.rpc('get_status_viewers', { target_status_id: statusId });
-  if (!rpcRes.error && Array.isArray(rpcRes.data)) {
-    return rpcRes.data;
-  }
+  if (!rpcRes.error && Array.isArray(rpcRes.data)) return rpcRes.data;
   const { data, error } = await supabase
     .from('status_views')
     .select('viewer_id, viewed_at')
@@ -718,13 +1540,7 @@ async function fetchStatusViewers(statusId) {
   if (error || !data) return [];
   return data.map(row => {
     const f = friends.find(item => item.id === row.viewer_id) || { display_name: 'Teman', username: 'user', avatar_path: null };
-    return {
-      viewer_id: row.viewer_id,
-      display_name: f.display_name,
-      username: f.username,
-      avatar_path: f.avatar_path,
-      viewed_at: row.viewed_at
-    };
+    return { viewer_id: row.viewer_id, display_name: f.display_name, username: f.username, avatar_path: f.avatar_path, viewed_at: row.viewed_at };
   });
 }
 
@@ -795,6 +1611,7 @@ async function openWaStatusViewer(person, statuses, startIndex = 0) {
   `).join('');
 
   $('status-viewer-overlay').classList.remove('hidden');
+  history.pushState({ screen: 'status' }, '');
   await renderWaStatusSlide(startIndex);
 }
 
@@ -1001,7 +1818,7 @@ function bindWaStatusEvents() {
     sendBtn.disabled = true;
 
     try {
-      const statusSnippet = (targetStatus.body || (targetStatus.kind === 'video' ? '🎬 Video Status' : '📷 Foto Status')).slice(0, 70);
+      const statusSnippet = (targetStatus.body || (targetStatus.kind === 'video' ? 'Video Status' : 'Foto Status')).slice(0, 70);
       const formattedBody = `[STATUS_REPLY:${statusSnippet}]\n${text}`;
       closeWaStatusViewer();
       await openChat(targetPerson.id);
@@ -1015,19 +1832,98 @@ function bindWaStatusEvents() {
   });
 }
 
-async function loadCallHistory() {
-  const { data, error } = await supabase.from('calls').select('id,caller_id,callee_id,kind,status,created_at,answered_at,ended_at').or(`caller_id.eq.${me.id},callee_id.eq.${me.id}`).order('created_at', { ascending:false }).limit(100);
-  if (error) { $('call-history').innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`; return; }
-  const rows = data || [];
-  if (!rows.length) { $('call-history').innerHTML = '<div class="empty-state"><div class="empty-icon">↗</div><strong>Belum ada panggilan</strong>Riwayat voice call dan video call akan muncul di sini.</div>'; return; }
-  $('call-history').innerHTML = rows.map((call, i) => {
+/* ============================================================================
+   RIWAYAT CALL + TEKAN & PILIH BANYAK UNTUK HAPUS
+   ============================================================================ */
+function exitCallSelectMode() {
+  callSelectMode = false;
+  selectedCallIds.clear();
+  $('call-select-actions').classList.add('hidden');
+  renderCallHistoryRows();
+}
+
+function updateCallSelectToolbar() {
+  $('call-select-actions').classList.toggle('hidden', !callSelectMode);
+  $('call-delete-selected').textContent = `Hapus (${selectedCallIds.size})`;
+  $('call-delete-selected').disabled = selectedCallIds.size === 0;
+}
+
+function renderCallHistoryRows() {
+  if (!callRowsCache.length) {
+    $('call-history').innerHTML = '<div class="empty-state"><div class="empty-icon">↗</div><strong>Belum ada panggilan</strong>Riwayat voice call dan video call akan muncul di sini.</div>';
+    return;
+  }
+  $('call-history').innerHTML = callRowsCache.map((call) => {
     const otherId = call.caller_id === me.id ? call.callee_id : call.caller_id;
     const person = friends.find(f => f.id === otherId) || { display_name:'Teman', username:'user' };
     const missed = call.status === 'missed' || call.status === 'rejected';
-    return `<div class="call-row" style="animation-delay:${i * 25}ms">${avatarMarkup(person)}<div class="call-row-main"><strong>${escapeHtml(person.display_name)}</strong><small>${call.kind === 'video' ? 'Video call' : 'Voice call'} · ${missed ? 'Tidak terjawab' : call.status === 'ended' ? 'Selesai' : call.status === 'ringing' ? 'Tidak dijawab' : 'Terhubung'} · ${dateTimeLabel(call.created_at)}</small></div><span class="call-row-kind">${call.kind === 'video' ? '▣' : '☎'}</span></div>`;
+    const isSelected = selectedCallIds.has(call.id);
+    return `
+      <div class="call-row ${isSelected ? 'selected' : ''}" data-call-id="${call.id}">
+        ${callSelectMode ? `<span class="call-check">${isSelected ? '✓' : ''}</span>` : ''}
+        ${avatarMarkup(person)}
+        <div class="call-row-main">
+          <strong>${escapeHtml(person.display_name)}</strong>
+          <small>${call.kind === 'video' ? 'Video call' : 'Voice call'} · ${missed ? 'Tidak terjawab' : call.status === 'ended' ? 'Selesai' : call.status === 'ringing' ? 'Tidak dijawab' : 'Terhubung'} · ${dateTimeLabel(call.created_at)}</small>
+        </div>
+        <span class="call-row-kind">${call.kind === 'video' ? SVG_VIDEO : SVG_PHONE}</span>
+      </div>
+    `;
   }).join('');
+
+  $('call-history').querySelectorAll('[data-call-id]').forEach(row => {
+    const cid = row.dataset.callId;
+    let timer = null;
+    let didLongPress = false;
+
+    row.addEventListener('pointerdown', () => {
+      didLongPress = false;
+      timer = setTimeout(() => {
+        didLongPress = true;
+        callSelectMode = true;
+        selectedCallIds.add(cid);
+        updateCallSelectToolbar();
+        renderCallHistoryRows();
+      }, 420);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel', 'touchmove'].forEach(evt => {
+      row.addEventListener(evt, () => clearTimeout(timer), { passive: true });
+    });
+    row.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      callSelectMode = true;
+      selectedCallIds.add(cid);
+      updateCallSelectToolbar();
+      renderCallHistoryRows();
+    });
+    row.addEventListener('click', () => {
+      if (didLongPress) return;
+      if (callSelectMode) {
+        if (selectedCallIds.has(cid)) selectedCallIds.delete(cid);
+        else selectedCallIds.add(cid);
+        if (selectedCallIds.size === 0) exitCallSelectMode();
+        else { updateCallSelectToolbar(); renderCallHistoryRows(); }
+      }
+    });
+  });
 }
 
+async function loadCallHistory() {
+  const { data, error } = await supabase
+    .from('calls')
+    .select('id,caller_id,callee_id,kind,status,created_at,answered_at,ended_at')
+    .or(`caller_id.eq.${me.id},callee_id.eq.${me.id}`)
+    .order('created_at', { ascending:false })
+    .limit(150);
+  if (error) { $('call-history').innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`; return; }
+  callRowsCache = data || [];
+  updateCallSelectToolbar();
+  renderCallHistoryRows();
+}
+
+/* ============================================================================
+   STIKER
+   ============================================================================ */
 async function loadStickers() {
   const { data: packs } = await supabase.from('sticker_packs').select('id,title,source,owner_id').order('created_at', { ascending:false });
   const { data: items } = await supabase.from('sticker_items').select('id,pack_id,owner_id,storage_path,emoji').order('created_at', { ascending:true });
@@ -1035,40 +1931,328 @@ async function loadStickers() {
 }
 function openStickerPicker() {
   const mine = stickerItems.filter(s => s.owner_id === me.id || s.pack?.owner_id === me.id);
-  openModal('Stiker', `<div class="modal-form"><div class="sticker-grid">${mine.map(s => `<button class="sticker-choice" data-send-sticker="${s.id}"><img src="${escapeHtml(s.url)}" alt="Stiker">${escapeHtml(s.emoji)}</button>`).join('') || '<p class="modal-help">Belum ada stiker. Tambahkan dari foto atau impor paket Telegram.</p>'}</div><div class="settings-actions"><button id="make-sticker-button" class="btn secondary">Buat dari foto</button><button id="import-sticker-button" class="btn primary">Impor Telegram</button></div></div>`);
+  openModal('Stiker', `<div class="modal-form"><div class="sticker-grid">${mine.map(s => `<button class="sticker-choice" data-send-sticker="${s.id}"><img src="${escapeHtml(s.url)}" alt="Stiker"></button>`).join('') || '<p class="modal-help">Belum ada stiker. Tambahkan dari foto atau impor paket Telegram.</p>'}</div><div class="settings-actions"><button id="make-sticker-button" class="btn secondary">Buat dari foto</button><button id="import-sticker-button" class="btn primary">Impor Telegram</button></div></div>`);
   $('modal-card').querySelectorAll('[data-send-sticker]').forEach(btn => btn.addEventListener('click', async () => { const item = stickerItems.find(s => s.id === btn.dataset.sendSticker); if (!item) return; try { await sendMessage({ kind:'sticker', media_path:item.storage_path, reply_to:replyTarget?.id || null }); closeModal(); } catch (e) { toast(e.message, 'error'); } }));
   $('make-sticker-button').addEventListener('click', makeSticker);
   $('import-sticker-button').addEventListener('click', importTelegramStickers);
 }
 function makeSticker() {
-  openModal('Buat stiker dari foto', `<div class="modal-form"><label>Pilih foto<input id="sticker-photo" class="field-input" type="file" accept="image/png,image/jpeg,image/webp"></label><label>Emoji<input id="sticker-emoji" class="field-input" maxlength="8" value="🙂"></label><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="save-sticker" class="btn primary">Simpan stiker</button></div></div>`);
-  $('save-sticker').addEventListener('click', async e => { const btn = e.currentTarget; setBusy(btn, true, 'Menyimpan…'); try { const file = $('sticker-photo').files[0]; if (!file) throw new Error('Pilih foto dulu.'); if (file.size > 2 * 1024 * 1024) throw new Error('Foto stiker maksimal 2 MB.'); const packId = crypto.randomUUID(); const { data: pack, error: packError } = await supabase.from('sticker_packs').insert({ id: packId, owner_id: me.id, title: 'Stiker saya', source: 'custom' }).select().single(); if (packError) throw packError; const ext = file.type === 'image/png' ? 'png' : file.type === 'image/jpeg' ? 'jpg' : 'webp'; const path = `${me.id}/${pack.id}/${crypto.randomUUID()}.${ext}`; const { error: upErr } = await supabase.storage.from('stickers').upload(path, file, { contentType: file.type }); if (upErr) throw upErr; const { error } = await supabase.from('sticker_items').insert({ pack_id: pack.id, owner_id: me.id, storage_path: path, emoji: $('sticker-emoji').value || '🙂' }); if (error) throw error; await loadStickers(); toast('Stiker tersimpan.', 'success'); openStickerPicker(); } catch (err) { toast(err.message, 'error'); setBusy(btn, false); } });
+  openModal('Buat stiker dari foto', `<div class="modal-form"><label>Pilih foto<input id="sticker-photo" class="field-input" type="file" accept="image/png,image/jpeg,image/webp"></label><label>Label / tag stiker<input id="sticker-emoji" class="field-input" maxlength="16" value="Sticker"></label><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="save-sticker" class="btn primary">Simpan stiker</button></div></div>`);
+  $('save-sticker').addEventListener('click', async e => { const btn = e.currentTarget; setBusy(btn, true, 'Menyimpan…'); try { const file = $('sticker-photo').files[0]; if (!file) throw new Error('Pilih foto dulu.'); if (file.size > 2 * 1024 * 1024) throw new Error('Foto stiker maksimal 2 MB.'); const packId = crypto.randomUUID(); const { data: pack, error: packError } = await supabase.from('sticker_packs').insert({ id: packId, owner_id: me.id, title: 'Stiker saya', source: 'custom' }).select().single(); if (packError) throw packError; const ext = file.type === 'image/png' ? 'png' : file.type === 'image/jpeg' ? 'jpg' : 'webp'; const path = `${me.id}/${pack.id}/${crypto.randomUUID()}.${ext}`; const { error: upErr } = await supabase.storage.from('stickers').upload(path, file, { contentType: file.type }); if (upErr) throw upErr; const { error } = await supabase.from('sticker_items').insert({ pack_id: pack.id, owner_id: me.id, storage_path: path, emoji: $('sticker-emoji').value || 'Sticker' }); if (error) throw error; await loadStickers(); toast('Stiker tersimpan.', 'success'); openStickerPicker(); } catch (err) { toast(err.message, 'error'); setBusy(btn, false); } });
 }
 async function importTelegramStickers() {
   openModal('Impor paket Telegram', `<div class="modal-form"><label>Link paket stiker<input id="telegram-pack-link" class="field-input" placeholder="https://t.me/addstickers/NamaPaket"></label><p class="modal-help">Paket stiker statis WebP/PNG didukung. Stiker animasi atau video belum didukung.</p><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="telegram-import-submit" class="btn primary">Impor paket</button></div></div>`);
   $('telegram-import-submit').addEventListener('click', async e => { const btn = e.currentTarget; setBusy(btn, true, 'Mengimpor…'); try { const { data:{ session: current } } = await supabase.auth.getSession(); const response = await fetch('/api/import-telegram-stickers', { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${current.access_token}` }, body:JSON.stringify({ name:$('telegram-pack-link').value.trim() }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Impor gagal'); await loadStickers(); toast(`${result.count} stiker berhasil diimpor.`, 'success'); closeModal(); } catch (err) { toast(err.message, 'error'); setBusy(btn, false); } });
 }
 
+/* ============================================================================
+   PENGATURAN & OWNER PANEL
+   ============================================================================ */
+async function loadOwnerAccountList() {
+  const select = $('delete-account-select');
+  if (!select) return;
+  select.innerHTML = '<option value="">Memuat daftar akun…</option>';
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, username, display_name, is_owner')
+      .order('username', { ascending: true });
+    if (error) throw error;
+
+    const candidates = (data || []).filter(u => u.id !== me.id && !u.is_owner);
+    if (!candidates.length) {
+      select.innerHTML = '<option value="">Tidak ada akun anggota yang bisa dihapus</option>';
+      return;
+    }
+    select.innerHTML =
+      '<option value="">-- Pilih akun yang ingin dihapus --</option>' +
+      candidates.map(u => `<option value="${escapeHtml(u.id)}" data-username="${escapeHtml(u.username)}">${escapeHtml(u.display_name)} (@${escapeHtml(u.username)})</option>`).join('');
+  } catch (err) {
+    select.innerHTML = `<option value="">Gagal memuat akun (${escapeHtml(err.message)})</option>`;
+  }
+}
+
+async function deleteAccount(e) {
+  const btn = e.currentTarget;
+  const select = $('delete-account-select');
+  const manualInput = $('delete-account-username');
+  const selectedUserId = select?.value?.trim() || '';
+  const manualUsername = manualInput?.value?.trim().toLowerCase().replace(/^@/, '') || '';
+
+  if (!selectedUserId && !manualUsername) {
+    return toast('Pilih akun dari daftar atau masukkan username target.', 'error');
+  }
+
+  const chosenOption = select?.selectedOptions?.[0];
+  const labelTarget = chosenOption?.value ? chosenOption.textContent : `@${manualUsername}`;
+  if (!confirm(`Yakin ingin menghapus permanen akun ${labelTarget}? Tindakan ini tidak bisa dibatalkan.`)) {
+    return;
+  }
+
+  setBusy(btn, true, 'Menghapus…');
+  try {
+    const { data: { session: current } } = await supabase.auth.getSession();
+    const response = await fetch('/api/delete-user', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${current.access_token}`
+      },
+      body: JSON.stringify({
+        userId: selectedUserId || undefined,
+        username: !selectedUserId ? manualUsername : undefined
+      })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'Gagal menghapus akun.');
+
+    if (manualInput) manualInput.value = '';
+    toast(`Akun @${result.deleted?.username || manualUsername} berhasil dihapus.`, 'success');
+    await loadOwnerAccountList();
+    await refreshFriends();
+    await renderChatList();
+  } catch (error) {
+    toast(error.message, 'error');
+  } finally {
+    setBusy(btn, false);
+  }
+}
+
 function renderSettings() {
   if (!profile) return;
   const currentTheme = document.body.dataset.theme || 'liquid-glass';
   const dark = document.body.dataset.mode === 'dark';
+  const prefs = getLocalPrefs();
+  const statusPrivacyMode = prefs.statusPrivacyMode || 'all';
+
   $('settings-content').innerHTML = `
-    <section class="settings-card"><h3>Profil saya</h3><div class="profile-settings-head">${avatarMarkup(profile)}<div><strong>${escapeHtml(profile.display_name)}</strong><small>@${escapeHtml(profile.username)}</small></div></div><label class="modal-form">Nama tampilan<input id="setting-display-name" class="field-input" maxlength="48" value="${escapeHtml(profile.display_name)}"></label><label class="modal-form">Bio<textarea id="setting-bio" class="field-textarea" maxlength="160" placeholder="Tulis bio singkat...">${escapeHtml(profile.bio || '')}</textarea></label><label class="modal-form">Foto profil<input id="setting-avatar-file" class="field-input" type="file" accept="image/png,image/jpeg,image/webp,image/avif"></label><div class="settings-actions"><button id="save-profile" class="btn primary small">Simpan profil</button><button id="logout-button" class="btn secondary small">Keluar</button></div></section>
-    <section class="settings-card"><h3>Tampilan</h3><div class="settings-row"><div><strong>Dark mode</strong><small>Ubah tampilan seluruh aplikasi.</small></div><input id="dark-mode-switch" class="switch" type="checkbox" ${dark ? 'checked' : ''}></div><h3 style="margin-top:16px">Pilih gaya UI</h3><div class="theme-grid">${THEMES.map(t => `<button class="theme-choice ${currentTheme === t[0] ? 'active' : ''}" data-theme-choice="${t[0]}"><strong>${t[1]}</strong><small>${t[2]}</small></button>`).join('')}</div></section>
-    <section class="settings-card"><h3>Privasi</h3><div class="settings-row"><div><strong>Tampilkan status online</strong><small>Teman dapat melihat saat kamu aktif.</small></div><input id="privacy-online" class="switch" type="checkbox" ${profile.show_online ? 'checked' : ''}></div><div class="settings-row"><div><strong>Tampilkan terakhir dilihat</strong><small>Teman dapat melihat waktu terakhir aktif.</small></div><input id="privacy-lastseen" class="switch" type="checkbox" ${profile.show_last_seen ? 'checked' : ''}></div><div class="settings-row"><div><strong>Bagikan status ke teman</strong><small>Teman dapat melihat status 24 jam kamu.</small></div><input id="privacy-status" class="switch" type="checkbox" ${profile.show_status_to_friends ? 'checked' : ''}></div><button id="save-privacy" class="btn primary small">Simpan privasi</button></section>
-    ${profile.is_owner ? `<section class="settings-card"><h3>Owner panel · Buat akun</h3><p class="modal-help">Hanya owner yang dapat membuat akun. Pendaftaran publik tidak disediakan.</p><label class="modal-form">Username<input id="new-account-username" class="field-input" maxlength="24" placeholder="username_baru"></label><label class="modal-form">Nama tampilan<input id="new-account-name" class="field-input" maxlength="48" placeholder="Nama pengguna"></label><label class="modal-form">Password<input id="new-account-password" class="field-input" type="password" minlength="10" placeholder="Minimal 10 karakter"></label><button id="create-account-button" class="btn primary small">＋ Buat akun</button></section>` : ''}
-    <section class="settings-card"><h3>Stiker</h3><p class="modal-help">Buat stiker dari foto atau impor paket Telegram statis.</p><div class="settings-actions"><button id="settings-sticker-create" class="btn secondary small">Buat stiker</button><button id="settings-sticker-import" class="btn secondary small">Impor Telegram</button></div></section>
-    <section class="settings-card"><h3>Tentang Putxz Private</h3><p class="modal-help">Versi 5.1 · Vercel + Supabase.</p></section>`;
+    <section class="settings-card">
+      <h3>Profil saya</h3>
+      <div class="profile-settings-head">${avatarMarkup(profile)}<div><strong>${escapeHtml(profile.display_name)}</strong><small>@${escapeHtml(profile.username)}</small></div></div>
+      <label class="modal-form">Nama tampilan<input id="setting-display-name" class="field-input" maxlength="48" value="${escapeHtml(profile.display_name)}"></label>
+      <label class="modal-form">Bio<textarea id="setting-bio" class="field-textarea" maxlength="160" placeholder="Tulis bio singkat...">${escapeHtml(profile.bio || '')}</textarea></label>
+      <label class="modal-form">Ganti foto profil<input id="setting-avatar-file" class="field-input" type="file" accept="image/png,image/jpeg,image/webp,image/avif"></label>
+      <div class="settings-actions">
+        <button id="save-profile" class="btn primary small">Simpan profil</button>
+        ${profile.avatar_path ? '<button id="delete-avatar-button" class="btn danger small">Hapus foto profil</button>' : ''}
+        <button id="logout-button" class="btn secondary small">Keluar</button>
+      </div>
+    </section>
+
+    <section class="settings-card">
+      <h3>Suara & Notifikasi</h3>
+      <div class="settings-row">
+        <div>
+          <strong>Suara notifikasi chat</strong>
+          <small>${prefs.customChatSoundName ? `Kustom: ${escapeHtml(prefs.customChatSoundName)}` : 'Menggunakan suara chat default'}</small>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button type="button" id="test-chat-sound" class="btn secondary small">Tes</button>
+          <button type="button" id="import-chat-sound" class="btn primary small">Impor</button>
+          ${prefs.customChatSound ? '<button type="button" id="delete-chat-sound" class="btn danger small">Hapus</button>' : ''}
+        </div>
+      </div>
+      <input id="chat-sound-input" type="file" accept="audio/*" hidden>
+
+      <div class="settings-row">
+        <div>
+          <strong>Suara dering panggilan (Call)</strong>
+          <small>${prefs.customCallSoundName ? `Kustom: ${escapeHtml(prefs.customCallSoundName)}` : 'Menggunakan nada dering default'}</small>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button type="button" id="test-call-sound" class="btn secondary small">Tes</button>
+          <button type="button" id="import-call-sound" class="btn primary small">Impor</button>
+          ${prefs.customCallSound ? '<button type="button" id="delete-call-sound" class="btn danger small">Hapus</button>' : ''}
+        </div>
+      </div>
+      <input id="call-sound-input" type="file" accept="audio/*" hidden>
+
+      <div class="settings-row">
+        <div><strong>Bisukan semua suara chat</strong><small>Matikan bunyi saat pesan masuk.</small></div>
+        <input id="mute-all-chat-sound" class="switch" type="checkbox" ${prefs.muteAllChatSounds ? 'checked' : ''}>
+      </div>
+      <div class="settings-row">
+        <div><strong>Bisukan suara panggilan masuk</strong><small>Matikan dering telepon masuk.</small></div>
+        <input id="mute-all-call-sound" class="switch" type="checkbox" ${prefs.muteAllCallSounds ? 'checked' : ''}>
+      </div>
+    </section>
+
+    <section class="settings-card">
+      <h3>Privasi & Status</h3>
+      <div class="settings-row"><div><strong>Tampilkan status online</strong><small>Teman dapat melihat saat kamu aktif.</small></div><input id="privacy-online" class="switch" type="checkbox" ${profile.show_online ? 'checked' : ''}></div>
+      <div class="settings-row"><div><strong>Tampilkan terakhir dilihat</strong><small>Teman dapat melihat waktu terakhir aktif.</small></div><input id="privacy-lastseen" class="switch" type="checkbox" ${profile.show_last_seen ? 'checked' : ''}></div>
+      <div class="settings-row"><div><strong>Bagikan status ke teman</strong><small>Aktifkan visibilitas status 24 jam.</small></div><input id="privacy-status" class="switch" type="checkbox" ${profile.show_status_to_friends ? 'checked' : ''}></div>
+      <label class="modal-form" style="margin-top:10px">Siapa yang dapat melihat status saya
+        <select id="status-audience-mode" class="field-select">
+          <option value="all" ${statusPrivacyMode === 'all' ? 'selected' : ''}>Semua teman saya</option>
+          <option value="except" ${statusPrivacyMode === 'except' ? 'selected' : ''}>Teman saya kecuali…</option>
+          <option value="only" ${statusPrivacyMode === 'only' ? 'selected' : ''}>Hanya bagikan dengan…</option>
+        </select>
+      </label>
+      ${statusPrivacyMode !== 'all' ? `<button type="button" id="pick-status-friends" class="btn secondary small" style="margin-bottom:10px">Pilih daftar teman (${statusPrivacyMode === 'except' ? (prefs.statusExcluded || []).length + ' dikecualikan' : (prefs.statusIncluded || []).length + ' dipilih'})</button>` : ''}
+      <div><button id="save-privacy" class="btn primary small">Simpan privasi</button></div>
+    </section>
+
+    <section class="settings-card">
+      <h3>Tampilan</h3>
+      <div class="settings-row"><div><strong>Dark mode</strong><small>Ubah tampilan seluruh aplikasi.</small></div><input id="dark-mode-switch" class="switch" type="checkbox" ${dark ? 'checked' : ''}></div>
+      <h3 style="margin-top:16px">Pilih gaya UI</h3>
+      <div class="theme-grid">${THEMES.map(t => `<button class="theme-choice ${currentTheme === t[0] ? 'active' : ''}" data-theme-choice="${t[0]}"><strong>${t[1]}</strong><small>${t[2]}</small></button>`).join('')}</div>
+    </section>
+
+    ${profile.is_owner ? `
+      <section class="settings-card">
+        <h3>Owner panel · Buat akun</h3>
+        <p class="modal-help">Hanya owner yang dapat membuat akun. Pendaftaran publik tidak disediakan.</p>
+        <label class="modal-form">Username<input id="new-account-username" class="field-input" maxlength="24" placeholder="username_baru"></label>
+        <label class="modal-form">Nama tampilan<input id="new-account-name" class="field-input" maxlength="48" placeholder="Nama pengguna"></label>
+        <label class="modal-form">Password<input id="new-account-password" class="field-input" type="password" minlength="10" placeholder="Minimal 10 karakter"></label>
+        <button id="create-account-button" class="btn primary small">＋ Buat akun</button>
+      </section>
+
+      <section class="settings-card">
+        <h3>Owner panel · Hapus akun</h3>
+        <p class="modal-help">Hapus permanen akun pengguna dari Auth & profil. Akun owner sendiri tidak dapat dihapus dari sini.</p>
+        <label class="modal-form">Pilih akun terdaftar
+          <select id="delete-account-select" class="field-select">
+            <option value="">Memuat daftar akun…</option>
+          </select>
+        </label>
+        <label class="modal-form">Atau ketik username manual
+          <input id="delete-account-username" class="field-input" maxlength="24" placeholder="username_target">
+        </label>
+        <div class="settings-actions">
+          <button id="delete-account-button" class="btn danger small">Hapus akun permanen</button>
+          <button id="refresh-account-list-button" type="button" class="btn secondary small">Refresh daftar</button>
+        </div>
+      </section>
+    ` : ''}
+
+    <section class="settings-card">
+      <h3>Stiker</h3>
+      <p class="modal-help">Buat stiker dari foto atau impor paket Telegram statis.</p>
+      <div class="settings-actions"><button id="settings-sticker-create" class="btn secondary small">Buat stiker</button><button id="settings-sticker-import" class="btn secondary small">Impor Telegram</button></div>
+    </section>
+
+    <section class="settings-card">
+      <h3>Tentang Aplikasi Putxz Chat</h3>
+      <p class="modal-help">
+        <strong>Putxz Chat · Versi 1.0</strong><br>
+        Putxz Chat adalah aplikasi pesan instan pribadi yang dirancang ringan, cepat, dan aman untuk lingkaran pertemanan tertutup tanpa pendaftaran publik.<br><br>
+        <strong>Fitur utama:</strong><br>
+        • Obrolan real-time lengkap dengan balasan pesan, lompat ke pesan yang dibalas, reaksi emoji, edit/hapus pesan, pencarian chat, pin, arsip, bisukan chat, serta blokir pengguna.<br>
+        • Media lengkap: kirim foto, video HD, dokumen, catatan suara (Voice Note), stiker kustom & impor Telegram, serta fitur <strong>Media Sekali Lihat</strong> dengan perlindungan privasi.<br>
+        • Status 24 jam bergaya slide otomatis dengan penghitung durasi video, daftar penonton (usap ke atas), balas status langsung ke chat, dan pengaturan privasi pemirsa.<br>
+        • Panggilan suara & video real-time (WebRTC) dengan peredam bising, tombol kamera depan/belakang, serta jendela panggilan mengambang.
+      </p>
+    </section>
+  `;
+
   $('dark-mode-switch').addEventListener('change', e => { setTheme(document.body.dataset.theme, e.target.checked ? 'dark' : 'light'); renderSettings(); });
   $('settings-content').querySelectorAll('[data-theme-choice]').forEach(btn => btn.addEventListener('click', () => { setTheme(btn.dataset.themeChoice, document.body.dataset.mode); renderSettings(); toast(`Tema ${btn.dataset.themeChoice} diterapkan.`, 'success'); }));
   $('save-profile').addEventListener('click', saveProfile);
+  $('delete-avatar-button')?.addEventListener('click', deleteMyAvatar);
   $('save-privacy').addEventListener('click', savePrivacy);
   $('logout-button').addEventListener('click', logout);
   $('create-account-button')?.addEventListener('click', createAccount);
+  $('delete-account-button')?.addEventListener('click', deleteAccount);
+  $('refresh-account-list-button')?.addEventListener('click', loadOwnerAccountList);
+  if (profile.is_owner) loadOwnerAccountList();
   $('settings-sticker-create').addEventListener('click', makeSticker);
   $('settings-sticker-import').addEventListener('click', importTelegramStickers);
+
+  $('test-chat-sound').addEventListener('click', () => playNotificationSound('chat'));
+  $('test-call-sound').addEventListener('click', () => playNotificationSound('call'));
+  $('import-chat-sound').addEventListener('click', () => $('chat-sound-input').click());
+  $('import-call-sound').addEventListener('click', () => $('call-sound-input').click());
+
+  $('chat-sound-input').addEventListener('change', e => handleCustomSoundImport(e.target.files[0], 'chat'));
+  $('call-sound-input').addEventListener('change', e => handleCustomSoundImport(e.target.files[0], 'call'));
+
+  $('delete-chat-sound')?.addEventListener('click', () => {
+    saveLocalPrefs({ customChatSound: null, customChatSoundName: null });
+    renderSettings();
+    toast('Suara notifikasi chat dihapus (kembali ke default).');
+  });
+  $('delete-call-sound')?.addEventListener('click', () => {
+    saveLocalPrefs({ customCallSound: null, customCallSoundName: null });
+    renderSettings();
+    toast('Suara dering call dihapus (kembali ke default).');
+  });
+  $('mute-all-chat-sound').addEventListener('change', e => saveLocalPrefs({ muteAllChatSounds: e.target.checked }));
+  $('mute-all-call-sound').addEventListener('change', e => saveLocalPrefs({ muteAllCallSounds: e.target.checked }));
+
+  $('status-audience-mode').addEventListener('change', e => {
+    saveLocalPrefs({ statusPrivacyMode: e.target.value });
+    renderSettings();
+  });
+  $('pick-status-friends')?.addEventListener('click', openStatusAudiencePicker);
 }
+
+function handleCustomSoundImport(file, kind) {
+  if (!file) return;
+  if (file.size > 3 * 1024 * 1024) return toast('Ukuran file audio maksimal 3 MB.', 'error');
+  const reader = new FileReader();
+  reader.onload = () => {
+    if (kind === 'chat') {
+      saveLocalPrefs({ customChatSound: reader.result, customChatSoundName: file.name });
+      toast('Suara notifikasi chat disimpan.', 'success');
+    } else {
+      saveLocalPrefs({ customCallSound: reader.result, customCallSoundName: file.name });
+      toast('Suara dering panggilan disimpan.', 'success');
+    }
+    renderSettings();
+  };
+  reader.readAsDataURL(file);
+}
+
+function openStatusAudiencePicker() {
+  const prefs = getLocalPrefs();
+  const mode = prefs.statusPrivacyMode || 'all';
+  const currentSet = new Set(mode === 'except' ? (prefs.statusExcluded || []) : (prefs.statusIncluded || []));
+
+  openModal(mode === 'except' ? 'Sembunyikan status dari…' : 'Bagikan status hanya dengan…', `
+    <div class="modal-form">
+      ${friends.length ? friends.map(f => `
+        <label class="settings-row" style="cursor:pointer">
+          <div><strong>${escapeHtml(f.display_name)}</strong><small>@${escapeHtml(f.username)}</small></div>
+          <input type="checkbox" class="switch" data-audience-friend="${f.id}" ${currentSet.has(f.id) ? 'checked' : ''}>
+        </label>
+      `).join('') : '<p class="modal-help">Belum ada teman.</p>'}
+      <div class="modal-actions">
+        <button type="button" class="btn secondary" data-close-modal>Batal</button>
+        <button type="button" id="save-audience-list" class="btn primary">Simpan</button>
+      </div>
+    </div>
+  `);
+
+  $('save-audience-list').addEventListener('click', () => {
+    const picked = [];
+    $('modal-card').querySelectorAll('[data-audience-friend]:checked').forEach(cb => picked.push(cb.dataset.audienceFriend));
+    if (mode === 'except') saveLocalPrefs({ statusExcluded: picked });
+    else saveLocalPrefs({ statusIncluded: picked });
+    closeModal();
+    renderSettings();
+    toast('Daftar privasi status diperbarui.', 'success');
+  });
+}
+
+async function deleteMyAvatar() {
+  if (!confirm('Hapus foto profil kamu?')) return;
+  try {
+    if (profile.avatar_path) {
+      await supabase.storage.from('avatars').remove([profile.avatar_path]);
+    }
+    const { error } = await supabase.from('profiles').update({ avatar_path: null }).eq('id', me.id);
+    if (error) throw error;
+    await loadMyProfile();
+    renderSettings();
+    toast('Foto profil dihapus.', 'success');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
 async function saveProfile() {
   try {
     const display_name = $('setting-display-name').value.trim(); const bio = $('setting-bio').value.trim(); if (!display_name) throw new Error('Nama tampilan wajib diisi.');
@@ -1092,29 +2276,67 @@ async function createAccount(e) {
     const response = await fetch('/api/create-user', { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${current.access_token}` }, body:JSON.stringify({ username, displayName, password }) });
     const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Gagal membuat akun.');
     $('new-account-username').value = ''; $('new-account-name').value = ''; $('new-account-password').value = ''; toast(`Akun @${result.user.username} berhasil dibuat.`, 'success');
+    await loadOwnerAccountList();
   } catch (error) { toast(error.message, 'error'); } finally { setBusy(btn, false); }
 }
 
+/* ============================================================================
+   MENU AKSI PESAN
+   ============================================================================ */
 async function toggleReaction(messageId, emoji) {
   const existing = currentMessages.length ? await supabase.from('message_reactions').select('id').eq('message_id', messageId).eq('user_id', me.id).eq('emoji', emoji).maybeSingle() : { data: null };
   if (existing.data?.id) { const { error } = await supabase.from('message_reactions').delete().eq('id', existing.data.id); if (error) toast(error.message, 'error'); }
   else { const { error } = await supabase.from('message_reactions').insert({ message_id: messageId, user_id: me.id, emoji }); if (error) toast(error.message, 'error'); }
   await renderMessages(false, true);
 }
+
 function messageActionMenu(messageId, x, y) {
   const msg = currentMessages.find(m => m.id === messageId); if (!msg) return;
   document.querySelector('.message-menu')?.remove();
-  const menu = document.createElement('div'); menu.className = 'message-menu'; menu.style.left = `${Math.min(x, window.innerWidth - 205)}px`; menu.style.top = `${Math.min(y, window.innerHeight - 270)}px`;
-  menu.innerHTML = `<div class="emoji-picker">${['❤️','😂','😮','😢','👍','🔥'].map(e => `<button data-menu-emoji="${e}">${e}</button>`).join('')}</div><button data-action="reply">↩ Balas</button>${msg.sender_id === me.id && !msg.deleted_at ? '<button data-action="edit">✎ Edit pesan</button><button data-action="delete">⌫ Hapus untuk semua</button>' : ''}`;
+  const menu = document.createElement('div');
+  menu.className = 'message-menu';
+  menu.style.left = `${Math.max(12, Math.min(x, window.innerWidth - 215))}px`;
+  menu.style.top = `${Math.max(12, Math.min(y, window.innerHeight - 290))}px`;
+
+  const rawText = (msg.body || msg.caption || '').replace(/^\[STATUS_REPLY:([^\]]+)\]\n/, '');
+  const canCopy = Boolean(rawText && !msg.deleted_at);
+
+  menu.innerHTML = `
+    <div class="emoji-picker">${['❤️','😂','😮','😢','👍','🔥'].map(e => `<button data-menu-emoji="${e}">${e}</button>`).join('')}</div>
+    <button data-action="reply">Balas</button>
+    ${canCopy ? '<button data-action="copy">Salin teks</button>' : ''}
+    ${msg.sender_id === me.id && !msg.deleted_at && msg.kind === 'text' ? '<button data-action="edit">Edit pesan</button>' : ''}
+    ${msg.sender_id === me.id && !msg.deleted_at ? '<button data-action="delete">Hapus untuk semua</button>' : ''}
+  `;
   document.body.appendChild(menu);
-  menu.querySelectorAll('[data-menu-emoji]').forEach(btn => btn.addEventListener('click', async () => { await toggleReaction(msg.id, btn.dataset.menuEmoji); menu.remove(); }));
+
+  menu.querySelectorAll('[data-menu-emoji]').forEach(btn => btn.addEventListener('click', async () => {
+    await toggleReaction(msg.id, btn.dataset.menuEmoji);
+    menu.remove();
+  }));
   menu.querySelector('[data-action="reply"]')?.addEventListener('click', () => { setReply(msg.id); menu.remove(); });
+  menu.querySelector('[data-action="copy"]')?.addEventListener('click', async () => {
+    menu.remove();
+    try {
+      await navigator.clipboard.writeText(rawText);
+      toast('Teks disalin.', 'success');
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = rawText;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      toast('Teks disalin.', 'success');
+    }
+  });
   menu.querySelector('[data-action="edit"]')?.addEventListener('click', () => { menu.remove(); editMessage(msg); });
   menu.querySelector('[data-action="delete"]')?.addEventListener('click', () => { menu.remove(); deleteMessage(msg); });
   setTimeout(() => document.addEventListener('pointerdown', function outside(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('pointerdown', outside); } }, { once: true }), 0);
 }
+
 function editMessage(msg) {
-  if (msg.kind !== 'text') return toast('Untuk saat ini hanya pesan teks yang bisa diedit.');
+  if (msg.kind !== 'text') return toast('Hanya pesan teks yang bisa diedit.');
   openModal('Edit pesan', `<div class="modal-form"><textarea id="edit-message-value" class="field-textarea" maxlength="4000">${escapeHtml(msg.body)}</textarea><div class="modal-actions"><button class="btn secondary" data-close-modal>Batal</button><button id="save-edit-message" class="btn primary">Simpan</button></div></div>`);
   $('save-edit-message').addEventListener('click', async () => { const body = $('edit-message-value').value.trim(); if (!body) return toast('Pesan tidak boleh kosong.', 'error'); const { error } = await supabase.from('messages').update({ body, edited_at: new Date().toISOString() }).eq('id', msg.id).eq('sender_id', me.id); if (error) toast(error.message, 'error'); else { closeModal(); toast('Pesan diedit.'); await renderMessages(false, true); } });
 }
@@ -1131,13 +2353,21 @@ function bindReplySwipe() {
   list.addEventListener('pointercancel', () => start = null);
   list.addEventListener('contextmenu', e => { const row = e.target.closest('.message-row'); if (!row) return; e.preventDefault(); messageActionMenu(row.dataset.messageId, e.clientX, e.clientY); });
   let holdTimer = null;
-  list.addEventListener('touchstart', e => { const row = e.target.closest('.message-row'); if (!row) return; const touch = e.touches[0]; holdTimer = setTimeout(() => messageActionMenu(row.dataset.messageId, touch.clientX, touch.clientY), 520); }, { passive: true });
+  list.addEventListener('touchstart', e => { const row = e.target.closest('.message-row'); if (!row) return; const touch = e.touches[0]; holdTimer = setTimeout(() => messageActionMenu(row.dataset.messageId, touch.clientX, touch.clientY), 460); }, { passive: true });
   ['touchend','touchmove','touchcancel'].forEach(evt => list.addEventListener(evt, () => clearTimeout(holdTimer), { passive: true }));
 }
 
 /* ============================================================================
    CALL & VIDEO CALL
    ============================================================================ */
+const CLEAN_AUDIO_CONSTRAINTS = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+  channelCount: 1,
+  sampleRate: 48000
+};
+
 function secureMediaCheck() {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     throw new Error('Mikrofon dan kamera memerlukan HTTPS yang valid. Buka aplikasi dari URL https:// Vercel.');
@@ -1207,11 +2437,12 @@ function syncFloatingCallView() {
 
 async function startCall(friend, kind) {
   if (!friend) return;
+  if (blockedIds.has(friend.id)) return toast('Buka blokir pengguna ini dulu sebelum menelepon.', 'error');
   let acquiredStream = null;
   try {
     secureMediaCheck();
     const localStream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
+      audio: CLEAN_AUDIO_CONSTRAINTS,
       video: kind === 'video' ? { facingMode: 'user' } : false
     });
     acquiredStream = localStream;
@@ -1251,8 +2482,12 @@ async function showIncomingCall(call) {
   $('incoming-name').textContent = friend.display_name;
   $('incoming-kind').textContent = call.kind === 'video' ? 'Video call' : 'Voice call';
   $('incoming-call').classList.remove('hidden');
+  startCallRingtone();
+  showSystemCallNotification(friend, call);
+
   $('accept-call').onclick = () => acceptIncomingCall();
   $('decline-call').onclick = async () => {
+    stopCallRingtone();
     await supabase.from('calls').update({ status: 'rejected', ended_at: new Date().toISOString() }).eq('id', call.id);
     $('incoming-call').classList.add('hidden');
     incomingCall = null;
@@ -1261,11 +2496,12 @@ async function showIncomingCall(call) {
 
 async function acceptIncomingCall() {
   if (!incomingCall) return;
+  stopCallRingtone();
   const { call, friend } = incomingCall;
   try {
     secureMediaCheck();
     const localStream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
+      audio: CLEAN_AUDIO_CONSTRAINTS,
       video: call.kind === 'video' ? { facingMode: 'user' } : false
     });
     activeCall = {
@@ -1298,7 +2534,7 @@ async function acceptIncomingCall() {
     await activeCall.pc.setRemoteDescription(new RTCSessionDescription(offer));
     const { data: earlierSignals } = await supabase.from('call_signals').select('signal_type,payload,from_user').eq('call_id', call.id).eq('signal_type', 'ice').neq('from_user', me.id).order('id', { ascending: true });
     for (const item of (earlierSignals || [])) {
-      try { await activeCall.pc.addIceCandidate(new RTCIceCandidate(item.payload)); } catch (e) { console.warn(e); }
+      try { await activeCall.pc.addIceCandidate(new RTCIceCandidate(item.payload)); } catch {}
     }
     await flushRemoteCandidates();
     const answer = await activeCall.pc.createAnswer();
@@ -1348,7 +2584,10 @@ async function setupPeerConnection() {
     const stream = e.streams?.[0] || new MediaStream([e.track]);
     activeCall.remoteStream = stream;
     $('remote-video').srcObject = stream;
-    $('remote-audio').srcObject = stream;
+    const remoteAudio = $('remote-audio');
+    remoteAudio.srcObject = stream;
+    remoteAudio.volume = 1.0;
+    remoteAudio.play().catch(() => {});
     if (e.track.kind === 'video') {
       activeCall.kind = 'video';
       $('remote-video').classList.remove('hidden');
@@ -1419,7 +2658,7 @@ async function handleCallSignal(signal) {
 async function flushRemoteCandidates() {
   if (!activeCall?.pc?.remoteDescription) return;
   for (const candidate of activeCall.remoteCandidates.splice(0)) {
-    try { await activeCall.pc.addIceCandidate(candidate); } catch (e) { console.warn(e); }
+    try { await activeCall.pc.addIceCandidate(candidate); } catch {}
   }
 }
 
@@ -1510,7 +2749,7 @@ async function flipCallCamera() {
     $('local-video').srcObject = activeCall.localStream;
     updateCallControlStates();
     toast(nextFacing === 'environment' ? 'Kamera belakang aktif.' : 'Kamera depan aktif.');
-  } catch (e) {
+  } catch {
     try {
       const fallbackStream = await acquireCameraStream(previousFacing);
       const fallbackTrack = fallbackStream.getVideoTracks()[0];
@@ -1573,6 +2812,7 @@ function setupFloatingCallDrag() {
 }
 
 async function closeActiveCall(remote = false) {
+  stopCallRingtone();
   if (callDurationTimer) clearInterval(callDurationTimer); callDurationTimer = null;
   if (activeCall) {
     const call = activeCall;
@@ -1592,6 +2832,12 @@ async function closeActiveCall(remote = false) {
   $('remote-audio').srcObject = null;
   $('floating-video').srcObject = null;
 }
+
+window.addEventListener('beforeunload', () => {
+  if (activeCall) {
+    try { activeCall.localStream?.getTracks().forEach(t => t.stop()); } catch {}
+  }
+});
 
 /* ============================================================================
    VOICE NOTE (VN) RECORDING
@@ -1617,7 +2863,7 @@ function stopRecordingUi() {
   if (recordingTimer) clearInterval(recordingTimer);
   recordingTimer = null;
   $('recording-bar').classList.add('hidden');
-  $('record-button').textContent = '♫';
+  $('record-button').innerHTML = SVG_MIC;
   $('record-button').classList.remove('recording');
 }
 
@@ -1629,12 +2875,14 @@ async function toggleRecording() {
   }
   try {
     secureMediaCheck();
-    recordingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recordingStream = await navigator.mediaDevices.getUserMedia({ audio: CLEAN_AUDIO_CONSTRAINTS });
     recordingChunks = [];
     recordingCanceled = false;
 
     const preferredMime = pickSupportedAudioMime();
-    recorder = preferredMime ? new MediaRecorder(recordingStream, { mimeType: preferredMime }) : new MediaRecorder(recordingStream);
+    const options = { audioBitsPerSecond: 64000 };
+    if (preferredMime) options.mimeType = preferredMime;
+    recorder = new MediaRecorder(recordingStream, options);
 
     recorder.ondataavailable = e => {
       if (e.data && e.data.size > 0) recordingChunks.push(e.data);
@@ -1646,32 +2894,32 @@ async function toggleRecording() {
       const wasCanceled = recordingCanceled;
       const rawMime = recorder?.mimeType || preferredMime || 'audio/webm';
       const cleanMime = rawMime.split(';')[0].trim() || 'audio/webm';
-      const ext = cleanMime.includes('mp4') ? 'm4a' : cleanMime.includes('ogg') ? 'ogg' : 'webm';
+      const chunks = [...recordingChunks];
+      recordingChunks = [];
+      recorder = null;
       stopRecordingUi();
 
-      if (wasCanceled) {
-        toast('Voice note dibatalkan.');
+      if (wasCanceled || !chunks.length) return;
+      const blob = new Blob(chunks, { type: cleanMime });
+      if (blob.size < 200) {
+        toast('Rekaman terlalu singkat atau kosong.', 'error');
         return;
       }
-      const blob = new Blob(recordingChunks, { type: cleanMime });
-      if (blob.size > 0) {
-        const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: cleanMime });
-        try {
-          await uploadChatFile(file, 'audio');
-          toast('Voice note terkirim.', 'success');
-        } catch (e) {
-          toast(e.message || 'Gagal mengirim voice note.', 'error');
-        }
-      } else {
-        toast('Rekaman terlalu singkat.', 'error');
+      const ext = cleanMime.includes('mp4') || cleanMime.includes('aac') ? 'm4a' : cleanMime.includes('ogg') ? 'ogg' : 'webm';
+      const file = new File([blob], `vn-${Date.now()}.${ext}`, { type: cleanMime });
+      try {
+        await uploadChatFile(file, 'audio');
+        toast('Voice note terkirim.', 'success');
+      } catch (err) {
+        toast(err.message || 'Gagal mengirim voice note.', 'error');
       }
     };
 
     recorder.start(250);
     recordingStartedAt = Date.now();
-    $('recording-timer').textContent = 'Merekam VN 00:00';
     $('recording-bar').classList.remove('hidden');
-    $('record-button').textContent = '↑';
+    $('recording-timer').textContent = 'Merekam VN 00:00';
+    $('record-button').innerHTML = SVG_SEND;
     $('record-button').classList.add('recording');
 
     recordingTimer = setInterval(() => {
@@ -1680,121 +2928,179 @@ async function toggleRecording() {
     }, 500);
   } catch (error) {
     stopRecordingUi();
-    toast(error.message || 'Tidak bisa mengakses mikrofon.', 'error');
+    toast(error.message || 'Izin mikrofon ditolak.', 'error');
   }
 }
 
+/* ============================================================================
+   EVENT LISTENERS
+   ============================================================================ */
 function bindEvents() {
-  $('login-form').addEventListener('submit', async e => { e.preventDefault(); const button = $('login-submit'); setBusy(button, true, 'Masuk…'); try { await login($('login-username').value, $('login-password').value); toast('Berhasil masuk.', 'success'); } catch (error) { toast(error.message, 'error'); } finally { setBusy(button, false); } });
+  setupViewportSync();
+  setupBackNavigationGuard();
+  setupFloatingCallDrag();
+  bindWaStatusEvents();
+
+  if (navigator.serviceWorker) {
+    navigator.serviceWorker.addEventListener('message', async (event) => {
+      const msg = event.data;
+      if (!msg || msg.type !== 'NOTIFICATION_ACTION') return;
+      const { action, replyText, data } = msg;
+      if (action === 'reply' && replyText && data?.senderId) {
+        await openChat(data.senderId);
+        await sendMessage({ body: replyText, kind: 'text' });
+        toast('Balasan terkirim.', 'success');
+      } else if (action === 'accept_call' && incomingCall && incomingCall.call.id === data?.callId) {
+        acceptIncomingCall();
+      } else if (action === 'decline_call' && incomingCall && incomingCall.call.id === data?.callId) {
+        $('decline-call').click();
+      } else if (data?.senderId) {
+        openChat(data.senderId);
+      }
+    });
+  }
+
+  $('login-form').addEventListener('submit', async e => {
+    e.preventDefault(); const button = $('login-submit'); setBusy(button, true, 'Masuk…');
+    try { await login($('login-username').value, $('login-password').value); toast('Selamat datang kembali.', 'success'); }
+    catch (error) { toast(error.message, 'error'); } finally { setBusy(button, false); }
+  });
+
   document.querySelectorAll('.nav-item').forEach(btn => btn.addEventListener('click', () => setView(btn.dataset.view)));
-  $('new-friend-button').addEventListener('click', openFindFriends);
-  $('requests-button').addEventListener('click', showFriendRequests);
   $('my-avatar-button').addEventListener('click', () => setView('settings'));
+  $('requests-button').addEventListener('click', showFriendRequests);
+  $('new-friend-button').addEventListener('click', openFindFriends);
   $('add-status-button').addEventListener('click', createStatus);
   $('add-status-button-2').addEventListener('click', createStatus);
 
   $('global-search').addEventListener('input', e => {
+    const q = e.target.value; $('clear-search').classList.toggle('hidden', !q);
     clearTimeout(searchTimer);
-    $('clear-search').classList.toggle('hidden', !e.target.value);
-    searchTimer = setTimeout(() => searchUsers(e.target.value, $('search-results')), 250);
-    if (!e.target.value) { $('search-results').classList.add('hidden'); renderChatList(); }
-    else $('search-results').classList.remove('hidden');
+    if (!q.trim()) { $('search-results').classList.add('hidden'); return; }
+    $('search-results').classList.remove('hidden');
+    searchTimer = setTimeout(() => searchUsers(q, $('search-results')), 250);
   });
-  $('clear-search').addEventListener('click', () => { $('global-search').value = ''; $('clear-search').classList.add('hidden'); $('search-results').classList.add('hidden'); renderChatList(); });
+  $('clear-search').addEventListener('click', () => { $('global-search').value = ''; $('clear-search').classList.add('hidden'); $('search-results').classList.add('hidden'); });
 
-  $('chat-back').addEventListener('click', async () => {
-    if (recorder && recorder.state === 'recording') { recordingCanceled = true; recorder.stop(); }
-    if (messageChannel) await supabase.removeChannel(messageChannel); messageChannel = null;
-    if (typingChannel) await supabase.removeChannel(typingChannel); typingChannel = null;
-    currentChat = null; currentConversationId = null;
-    await refreshFriends(); await renderChatList(); showScreen('app'); setView('chats');
+  $('chat-back').addEventListener('click', () => history.back());
+  $('chat-profile-button').addEventListener('click', async () => {
+    if (!currentChat) return;
+    const { data } = await supabase.rpc('search_users', { search_text: currentChat.username });
+    const person = (data || []).find(p => p.id === currentChat.id) || { ...currentChat, friend_state: 'friend' };
+    showPublicProfile(person);
   });
-  $('chat-profile-button').addEventListener('click', async () => { const { data } = await supabase.rpc('search_users', { search_text: currentChat.username }); const person = (data || []).find(p => p.id === currentChat.id); if (person) showPublicProfile(person); });
-  $('chat-menu-button').addEventListener('click', () => openModal('Percakapan', `<div class="modal-form"><button id="chat-remove-friend" class="btn danger">Hapus teman</button><p class="modal-help">Setelah dihapus, kalian tidak bisa mengirim pesan, melihat status, atau menelepon satu sama lain.</p></div>`));
-  $('modal-card').addEventListener('click', async e => { if (e.target.id === 'chat-remove-friend') { if (confirm(`Hapus ${currentChat.display_name} dari teman?`)) { const { error } = await supabase.rpc('remove_friend', { other_user: currentChat.id }); if (error) toast(error.message, 'error'); else { $('chat-back').click(); closeModal(); toast('Teman dihapus.'); } } } });
+  $('chat-menu-button').addEventListener('click', openInChatMenu);
 
+  $('in-chat-search-input').addEventListener('input', e => {
+    inChatSearchQuery = e.target.value.trim();
+    renderMessages(false, true);
+  });
+  $('in-chat-search-close').addEventListener('click', () => {
+    inChatSearchQuery = '';
+    $('in-chat-search-input').value = '';
+    $('in-chat-search-bar').classList.add('hidden');
+    renderMessages(false, true);
+  });
+
+  $('reply-bar-jump').addEventListener('click', () => {
+    if (replyTarget?.id) jumpToMessage(replyTarget.id);
+  });
   $('cancel-reply').addEventListener('click', () => { replyTarget = null; $('reply-bar').classList.add('hidden'); });
+  $('cancel-recording').addEventListener('click', () => { if (recorder && recorder.state === 'recording') { recordingCanceled = true; recorder.stop(); } });
+
+  $('message-input').addEventListener('input', e => {
+    const el = e.target;
+    el.style.height = '40px';
+    el.style.height = `${Math.min(el.scrollHeight, 110)}px`;
+    if (el.value.trim()) sendTypingSignal();
+  });
+  $('message-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit(); }
+  });
   $('composer').addEventListener('submit', async e => {
     e.preventDefault();
     const body = $('message-input').value.trim();
     if (!body) return;
-    const send = $('send-button'); send.disabled = true;
-    try { await sendMessage({ body, kind: 'text', reply_to: replyTarget?.id || null }); }
+    try { await sendMessage({ body, kind:'text', reply_to:replyTarget?.id || null }); }
     catch (error) { toast(error.message, 'error'); }
-    finally { send.disabled = false; $('message-input').focus({ preventScroll: true }); }
-  });
-  $('message-input').addEventListener('input', () => {
-    const input = $('message-input');
-    input.style.height = '40px';
-    input.style.height = Math.min(input.scrollHeight, 110) + 'px';
-    sendTypingSignal();
-  });
-  $('message-input').addEventListener('focus', () => {
-    setTimeout(() => scrollMessagesToBottom(false), 180);
   });
 
-  $('attach-button').addEventListener('click', () => openModal('Kirim lampiran', `<div class="modal-form"><button id="choose-photo-video" class="btn secondary">▧ Foto atau video</button><button id="choose-document" class="btn secondary">📎 Dokumen atau audio</button></div>`));
-  $('modal-card').addEventListener('click', e => {
-    if (e.target.id === 'choose-photo-video') { closeModal(); $('media-input').click(); }
-    if (e.target.id === 'choose-document') { closeModal(); $('file-input').click(); }
+  $('attach-button').addEventListener('click', () => $('media-input').click());
+  $('media-input').addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (file) showMediaCaptionDialog(file);
+    e.target.value = '';
   });
-  $('media-input').addEventListener('change', e => { const file = e.target.files[0]; if (file) showMediaCaptionDialog(file); e.target.value = ''; });
-  $('file-input').addEventListener('change', async e => { const file = e.target.files[0]; e.target.value = ''; if (!file) return; try { await uploadChatFile(file); toast('File terkirim.', 'success'); } catch (error) { toast(error.message, 'error'); } });
-
   $('sticker-button').addEventListener('click', openStickerPicker);
   $('record-button').addEventListener('click', toggleRecording);
-  $('cancel-recording').addEventListener('click', () => {
-    if (recorder && recorder.state === 'recording') { recordingCanceled = true; recorder.stop(); }
-  });
 
-  $('voice-call-button').addEventListener('click', () => startCall(currentChat, 'voice'));
+  $('voice-call-button').addEventListener('click', () => startCall(currentChat, 'audio'));
   $('video-call-button').addEventListener('click', () => startCall(currentChat, 'video'));
+
+  $('mute-call').addEventListener('click', () => {
+    if (!activeCall) return;
+    const track = activeCall.localStream?.getAudioTracks()[0];
+    if (track) track.enabled = !track.enabled;
+    updateCallControlStates();
+  });
+  $('camera-call').addEventListener('click', toggleCallCamera);
+  $('flip-camera').addEventListener('click', flipCallCamera);
   $('end-call').addEventListener('click', () => closeActiveCall(false));
-  $('floating-end-call').addEventListener('click', () => closeActiveCall(false));
+
   $('minimize-call').addEventListener('click', () => {
+    if (!activeCall) return;
     $('call-overlay').classList.add('hidden');
     $('floating-call').classList.remove('hidden');
     syncFloatingCallView();
   });
   $('restore-call').addEventListener('click', () => {
-    $('call-overlay').classList.remove('hidden');
+    if (!activeCall) return;
     $('floating-call').classList.add('hidden');
+    $('call-overlay').classList.remove('hidden');
   });
-  $('mute-call').addEventListener('click', () => {
-    const track = activeCall?.localStream?.getAudioTracks()[0];
-    if (track) {
-      track.enabled = !track.enabled;
-      updateCallControlStates();
+  $('floating-end-call').addEventListener('click', () => closeActiveCall(false));
+
+  $('lightbox-close').addEventListener('click', closeLightbox);
+
+  $('call-select-all').addEventListener('click', () => {
+    if (selectedCallIds.size === callRowsCache.length) {
+      exitCallSelectMode();
+    } else {
+      selectedCallIds = new Set(callRowsCache.map(c => c.id));
+      updateCallSelectToolbar();
+      renderCallHistoryRows();
     }
   });
-  $('camera-call').addEventListener('click', toggleCallCamera);
-  $('flip-camera').addEventListener('click', flipCallCamera);
+  $('call-delete-selected').addEventListener('click', async () => {
+    if (!selectedCallIds.size) return;
+    if (!confirm(`Hapus ${selectedCallIds.size} riwayat panggilan terpilih?`)) return;
+    const ids = [...selectedCallIds];
+    const { error } = await supabase.from('calls').delete().in('id', ids);
+    if (error) return toast(error.message, 'error');
+    toast(`${ids.length} riwayat panggilan dihapus.`, 'success');
+    exitCallSelectMode();
+    await loadCallHistory();
+  });
+  $('call-cancel-select').addEventListener('click', exitCallSelectMode);
 
-  $('modal-root').addEventListener('click', e => { if (e.target.dataset.closeModal !== undefined || e.target.classList.contains('modal-backdrop')) closeModal(); });
   bindReplySwipe();
-  bindWaStatusEvents();
-  setupFloatingCallDrag();
+  document.addEventListener('click', e => { if (e.target.matches('[data-close-modal]')) closeModal(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (!$('media-lightbox').classList.contains('hidden')) closeLightbox();
+      else if (!$('status-viewer-overlay').classList.contains('hidden')) closeWaStatusViewer();
+      else closeModal();
+    }
+  });
 }
 
-async function initialize() {
-  setupViewportSync();
-  setTheme(localStorage.getItem('putxz-theme') || 'liquid-glass', localStorage.getItem('putxz-mode') || 'light');
+async function boot() {
   bindEvents();
   try {
     await loadConfig();
-    const { data: { session: existing } } = await supabase.auth.getSession();
+    const { data:{ session: existing } } = await supabase.auth.getSession();
     if (existing) { session = existing; me = existing.user; await loadMyProfile(); await startApplication(); }
     else showScreen('login');
-    supabase.auth.onAuthStateChange(async (event, newSession) => {
-      if (event === 'SIGNED_OUT') { showScreen('login'); }
-      if (event === 'TOKEN_REFRESHED') session = newSession;
-    });
-  } catch (error) {
-    showScreen('login');
-    toast(error.message || 'Aplikasi belum dikonfigurasi.', 'error');
-    const note = document.querySelector('.login-note');
-    if (note) note.innerHTML = '<i></i> Setup Supabase dan Vercel belum selesai. Lihat README.md.';
-  }
+  } catch (error) { showScreen('login'); toast(error.message, 'error'); }
 }
-
-initialize();
+boot();

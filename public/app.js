@@ -125,7 +125,7 @@ function parseStatusReply(body = '') {
 }
 
 /* ============================================================================
-   MOBILE FIT, BOTTOM-NAV FIX & LIGHTBOX VIEWPORT FIX
+   MOBILE FIT, BOTTOM-NAV FIXED KE BAWAH & LIGHTBOX VIEWPORT FIX
    ============================================================================ */
 function ensureResponsiveThemeStyles() {
   if (document.getElementById('putxz-theme-viewport-fix')) return;
@@ -292,17 +292,6 @@ function ensureResponsiveThemeStyles() {
       padding-top: max(10px, env(safe-area-inset-top, 10px));
       flex-shrink: 0 !important;
     }
-    #app-shell > main,
-    #app-shell .views,
-    #app-shell .app-main {
-      width: 100% !important;
-      max-width: 100% !important;
-      flex: 1 1 auto !important;
-      min-height: 0 !important;
-      display: flex !important;
-      flex-direction: column !important;
-      overflow: hidden !important;
-    }
     #app-shell .view {
       width: 100% !important;
       max-width: 100% !important;
@@ -314,15 +303,16 @@ function ensureResponsiveThemeStyles() {
       overscroll-behavior-y: contain;
       padding-left: 14px !important;
       padding-right: 14px !important;
-      padding-bottom: 34px !important;
+      padding-bottom: 94px !important;
     }
 
-    /* FIX BOTTOM NAVIGATION BAR AGAR PAS 100% LEBAR HP & TIDAK MEPET PINGGIR */
+    /* BOTTOM-NAV DIKUNCI DI DASAR LAYAR HP (FIXED BOTTOM) & 100% LEBAR HP */
     #app-shell .bottom-nav {
-      position: relative !important;
+      position: fixed !important;
       left: 0 !important;
       right: 0 !important;
       bottom: 0 !important;
+      top: auto !important;
       transform: none !important;
       margin: 0 !important;
       width: 100% !important;
@@ -333,8 +323,7 @@ function ensureResponsiveThemeStyles() {
       gap: 4px !important;
       padding: 8px 10px max(10px, env(safe-area-inset-bottom, 10px)) !important;
       border-radius: 0 !important;
-      flex-shrink: 0 !important;
-      z-index: 15;
+      z-index: 30 !important;
     }
     #app-shell .bottom-nav .nav-item {
       width: 100% !important;
@@ -575,7 +564,7 @@ function ensureResponsiveThemeStyles() {
       font-weight: 600;
     }
 
-    /* FIX LIGHTBOX & CAPTION AGAR PAS LAYAR HP + HOLD-TO-VIEW SEKALI LIHAT */
+    /* LIGHTBOX & CAPTION AGAR PAS LAYAR HP + HOLD-TO-VIEW SEKALI LIHAT */
     #media-lightbox {
       position: fixed !important;
       inset: 0 !important;
@@ -2125,7 +2114,6 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
 
   const stage = $('lightbox-stage');
   if (isViewOnce) {
-    // Hitam total secara default; hanya muncul selama 1 jari ditahan di layar
     stage.innerHTML = `
       <div class="view-once-shield" id="view-once-shield">
         <div class="view-once-curtain" id="view-once-curtain">
@@ -2200,7 +2188,6 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
       }
     };
 
-    // Wajib tahan 1 jari untuk membuka; lepas jari / lebih dari 1 jari langsung gelap
     shield.addEventListener('touchstart', (e) => {
       e.preventDefault();
       if (e.touches.length !== 1) {
@@ -2226,7 +2213,6 @@ function openMediaLightbox(msg, url, isViewOnce = false) {
       maskViewOnce('Sentuhan terputus oleh sistem', 'Layar ditutup otomatis.');
     });
 
-    // Dukungan mouse hold (untuk desktop)
     shield.addEventListener('mousedown', (e) => {
       if (e.button === 0) unmaskWhileHolding();
     });

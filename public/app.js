@@ -85,6 +85,7 @@ let selectedCallIds = new Set();
 
 let ringtoneInterval = null;
 let activeRingAudio = null;
+let nativeChannelsReady = false;
 
 const THEMES = [
   ['liquid-glass','Liquid Glass','Frosted glass, blur, clean surfaces'],
@@ -283,7 +284,7 @@ function ensureResponsiveThemeStyles() {
       cursor: pointer;
     }
 
-    /* SHELL UTAMA: MENDUKUNG SCROLL DI SEMUA DEVICE / BROWSER ANDROID */
+    /* SHELL UTAMA */
     #app-shell {
       position: relative !important;
       width: 100% !important;
@@ -319,7 +320,7 @@ function ensureResponsiveThemeStyles() {
       padding-bottom: 104px !important;
     }
 
-    /* BOTTOM-NAV DIKUNCI DI DASAR LAYAR HP (FIXED BOTTOM) & 100% LEBAR HP */
+    /* BOTTOM-NAV FIXED KE BAWAH */
     #app-shell .bottom-nav {
       position: fixed !important;
       left: 0 !important;
@@ -407,7 +408,7 @@ function ensureResponsiveThemeStyles() {
       word-break: break-word;
     }
 
-    /* CHAT SCREEN: SCROLL HALUS & ANTI MACET DI SEMUA BROWSER HP */
+    /* CHAT SCREEN */
     #chat-screen {
       position: fixed !important;
       left: 0 !important;
@@ -742,7 +743,7 @@ function formatFriendPresenceText(friend) {
 }
 
 /* ============================================================================
-   DAFTAR SUARA KUSTOM
+   DAFTAR SUARA KUSTOM (KHUSUS PREVIEW DI PENGATURAN)
    ============================================================================ */
 function getSoundLibrary(type) {
   const normalized = type === 'videocall' ? 'call' : type;
@@ -869,7 +870,7 @@ function createCleanMicPipeline(rawStream) {
 }
 
 /* ============================================================================
-   SOUND ENGINE (PREVIEW / IN-APP FALLBACK; NOTIF SISTEM PAKAI JALUR NOTIFIKASI)
+   PREVIEW SOUND ENGINE (HANYA UNTUK TOMBOL PREVIEW DI PENGATURAN)
    ============================================================================ */
 function playSynthTone(type = 'chat') {
   try {
@@ -926,19 +927,6 @@ function playSoundAssetOrTone(type = 'chat', customSoundObj = undefined, loop = 
   return null;
 }
 
-function startCallRingtone() {
-  stopCallRingtone();
-  const prefs = getLocalPrefs();
-  if (prefs.muteAllCallSounds) return;
-  const chosen = getActiveCustomSound('call');
-  if (chosen?.dataUrl) {
-    activeRingAudio = playSoundAssetOrTone('call', chosen, true);
-    return;
-  }
-  playSynthTone('call');
-  ringtoneInterval = setInterval(() => playSynthTone('call'), 2200);
-}
-
 function stopCallRingtone() {
   if (ringtoneInterval) clearInterval(ringtoneInterval);
   ringtoneInterval = null;
@@ -949,7 +937,78 @@ function stopCallRingtone() {
 }
 
 /* ============================================================================
-   SYSTEM NOTIFICATIONS (MENGGUNAKAN JALUR NOTIFIKASI SISTEM, BUKAN MEDIA)
+   NATIVE ANDROID CAPACITOR LOCAL NOTIFICATIONS (STREAM NOTIFIKASI HP)
+   ============================================================================ */
+function getCapacitorLocalNotifications() {
+  return window.Capacitor?.Plugins?.LocalNotifications || null;
+}
+
+async function initNativeNotificationChannels() {
+  const LocalNotif = getCapacitorLocalNotifications();
+  if (!LocalNotif) return false;
+  try {
+    await LocalNotif.requestPermissions();
+    await LocalNotif.createChannel({
+      id: 'putxz_chat_notif',
+      name: 'Notifikasi Chat',
+      description: 'Pesan masuk Putxz Massager',
+      importance: 5,
+      visibility: 1,
+      vibration: true
+    });
+    await LocalNotif.createChannel({
+      id: 'putxz_call_notif',
+      name: 'Panggilan Masuk',
+      description: 'Panggilan suara & video Putxz Massager',
+      importance: 5,
+      visibility: 1,
+      vibration: true
+    });
+    await LocalNotif.createChannel({
+      id: 'putxz_silent_notif',
+      name: 'Notifikasi Senyap',
+      description: 'Notifikasi tanpa suara',
+      importance: 2,
+      visibility: 1,
+      vibration: false
+    });
+    nativeChannelsReady = true;
+    return true;
+  } catch (err) {
+    console.debug('Capacitor LocalNotifications init:', err);
+    return false;
+  }
+}
+
+async function sendNativeAndroidNotification({ title, body, channelId, extra = {} }) {
+  const LocalNotif = getCapacitorLocalNotifications();
+  if (!LocalNotif) return false;
+  try {
+    if (!nativeChannelsReady) {
+      await initNativeNotificationChannels();
+    }
+    const notifId = Math.floor((Date.now() % 2000000000) + Math.random() * 999);
+    await LocalNotif.schedule({
+      notifications: [
+        {
+          id: notifId,
+          title,
+          body,
+          channelId,
+          schedule: { at: new Date(Date.now() + 60) },
+          extra
+        }
+      ]
+    });
+    return true;
+  } catch (err) {
+    console.debug('Capacitor schedule error:', err);
+    return false;
+  }
+}
+
+/* ============================================================================
+   SYSTEM NOTIFICATIONS (NATIVE ANDROID CHANNEL / WEB SW NOTIFICATION)
    ============================================================================ */
 let cachedBadgePng = null;
 function buildNotificationBadgePng() {
@@ -1038,6 +1097,7 @@ async function buildNotificationAvatarPng(person) {
 }
 
 async function requestNotificationPermissionIfNeeded() {
+  await initNativeNotificationChannels();
   if ('Notification' in window && Notification.permission === 'default') {
     try { await Notification.requestPermission(); } catch {}
   }
@@ -1049,14 +1109,24 @@ async function showSystemChatNotification(sender, message) {
 
   const prefs = getLocalPrefs();
   const muteAll = Boolean(prefs.muteAllChatSounds);
+  const preview = formatPreview(message);
 
+  // 1. Prioritaskan Native Capacitor LocalNotifications (masuk stream Notifikasi Android)
+  const sentNative = await sendNativeAndroidNotification({
+    title: sender.display_name,
+    body: preview,
+    channelId: muteAll ? 'putxz_silent_notif' : 'putxz_chat_notif',
+    extra: { kind: 'chat', senderId: sender.id, conversationId: message.conversation_id }
+  });
+  if (sentNative) return;
+
+  // 2. Fallback Browser / PWA Service Worker Notification (tanpa audio media)
   if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
     try {
       const reg = await navigator.serviceWorker.ready;
       const { data: { session: currentSess } } = await supabase.auth.getSession();
       const avatarPng = await buildNotificationAvatarPng(sender);
       const badgePng = buildNotificationBadgePng();
-      const preview = formatPreview(message);
 
       let previewImage = undefined;
       if (message.kind === 'image' && message.media_path) {
@@ -1087,14 +1157,9 @@ async function showSystemChatNotification(sender, message) {
           { action: 'mark_read', title: 'Tandai dibaca' }
         ]
       });
-      return;
     } catch (e) {
       console.debug('SW notif chat:', e);
     }
-  }
-
-  if (!muteAll && document.visibilityState === 'visible') {
-    playSoundAssetOrTone('chat', getActiveCustomSound('chat'), false);
   }
 }
 
@@ -1102,7 +1167,18 @@ async function showSystemCallNotification(caller, call) {
   const prefs = getLocalPrefs();
   const muteAll = Boolean(prefs.muteAllCallSounds);
   const isVideo = call.kind === 'video';
+  const bodyText = isVideo ? 'Panggilan video masuk · Putxz Massager' : 'Panggilan suara masuk · Putxz Massager';
 
+  // 1. Prioritaskan Native Capacitor LocalNotifications (masuk stream Notifikasi Android)
+  const sentNative = await sendNativeAndroidNotification({
+    title: caller.display_name,
+    body: bodyText,
+    channelId: muteAll ? 'putxz_silent_notif' : 'putxz_call_notif',
+    extra: { kind: 'call', callId: call.id, callerId: caller.id }
+  });
+  if (sentNative) return;
+
+  // 2. Fallback Browser / PWA Service Worker Notification
   if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
     try {
       const reg = await navigator.serviceWorker.ready;
@@ -1111,7 +1187,7 @@ async function showSystemCallNotification(caller, call) {
       const badgePng = buildNotificationBadgePng();
 
       await reg.showNotification(caller.display_name, {
-        body: isVideo ? 'Panggilan video masuk · Putxz Chat' : 'Panggilan suara masuk · Putxz Chat',
+        body: bodyText,
         icon: avatarPng,
         badge: badgePng,
         tag: `putxz-call-${call.id}`,
@@ -1132,14 +1208,9 @@ async function showSystemCallNotification(caller, call) {
           { action: 'decline_call', title: 'Tolak' }
         ]
       });
-      return;
     } catch (e) {
       console.debug('SW notif call:', e);
     }
-  }
-
-  if (document.visibilityState === 'visible' && !muteAll) {
-    startCallRingtone();
   }
 }
 
@@ -1348,6 +1419,16 @@ async function startApplication() {
   subscribeFriendsAndCalls();
   requestNotificationPermissionIfNeeded();
   flushPendingMessages().catch(() => {});
+
+  const LocalNotif = getCapacitorLocalNotifications();
+  if (LocalNotif) {
+    LocalNotif.addListener('localNotificationActionPerformed', (notificationAction) => {
+      const extra = notificationAction?.notification?.extra;
+      if (extra?.senderId) {
+        openChat(extra.senderId);
+      }
+    }).catch(() => {});
+  }
 
   const params = new URLSearchParams(window.location.search);
   const openChatParam = params.get('chat');
@@ -3306,13 +3387,13 @@ function openSoundPickerModal(type) {
   const list = getSoundLibrary(normalized);
   const activeId = getSelectedSoundId(normalized);
   const items = [
-    { id: 'default', name: 'Default Sistem HP', sub: 'Nada bawaan notifikasi / dering', isDefault: true },
+    { id: 'default', name: 'Default Sistem HP', sub: 'Nada bawaan notifikasi / dering HP', isDefault: true },
     ...list
   ];
 
   openModal(labelTitle, `
     <div class="modal-form">
-      <p class="modal-help">Ketuk salah satu suara di daftar untuk langsung memasangnya.</p>
+      <p class="modal-help">Di APK Android, nada notifikasi mengikuti pengaturan suara <b>Notifikasi</b> sistem HP (bukan volume Media).</p>
       <div class="owner-account-browser" style="max-height:300px">
         ${items.map(item => {
           const isSelected = activeId === item.id;
@@ -3717,9 +3798,9 @@ function renderSettings() {
 
     <section class="settings-card">
       <h3>Suara & Notifikasi</h3>
-      <p class="modal-help" style="margin-bottom:10px">Notifikasi memakai jalur notifikasi sistem HP. Ketuk pilihan suara untuk preview/daftar suara.</p>
+      <p class="modal-help" style="margin-bottom:10px">Notifikasi memakai channel <b>Notifikasi Sistem HP</b> (bukan jalur Media).</p>
       <div class="settings-row">
-        <div><strong>Tes notifikasi sistem HP</strong><small>Cek tampilan notif, avatar, dan suara notifikasi.</small></div>
+        <div><strong>Tes notifikasi sistem HP</strong><small>Uji suara notifikasi lewat stream Notifikasi Android.</small></div>
         <button type="button" id="test-system-notif" class="btn primary small">Tes Notif</button>
       </div>
       <div class="settings-row">
@@ -3844,14 +3925,22 @@ function renderSettings() {
 
   $('test-system-notif').addEventListener('click', async () => {
     await requestNotificationPermissionIfNeeded();
-    const customSound = getActiveCustomSound('chat');
     const muteAll = Boolean(getLocalPrefs().muteAllChatSounds);
+    const sentNative = await sendNativeAndroidNotification({
+      title: profile.display_name,
+      body: 'Tes notifikasi sistem · Suara masuk ke volume Notifikasi HP',
+      channelId: muteAll ? 'putxz_silent_notif' : 'putxz_chat_notif'
+    });
+    if (sentNative) {
+      toast('Notifikasi sistem dikirim.', 'success');
+      return;
+    }
     if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
       const reg = await navigator.serviceWorker.ready;
       const avatarPng = await buildNotificationAvatarPng(profile);
       const badgePng = buildNotificationBadgePng();
       await reg.showNotification(profile.display_name, {
-        body: `Tes notifikasi sistem · Pilihan: ${customSound ? customSound.name : 'Default Sistem HP'}`,
+        body: 'Tes notifikasi sistem HP',
         icon: avatarPng,
         badge: badgePng,
         tag: 'putxz-test-notif',
@@ -3859,8 +3948,8 @@ function renderSettings() {
         silent: muteAll,
         vibrate: muteAll ? undefined : [150, 70, 150]
       });
-    } else if (!muteAll) {
-      playSoundAssetOrTone('chat', customSound, false);
+    } else {
+      toast('Aktifkan izin Notifikasi untuk aplikasi ini di Pengaturan HP.', 'error');
     }
   });
 
@@ -4263,11 +4352,7 @@ async function showIncomingCall(call) {
   $('incoming-kind').textContent = isVideo ? 'Video call' : 'Voice call';
   $('incoming-call').classList.remove('hidden');
 
-  if (document.visibilityState === 'visible') {
-    startCallRingtone();
-  } else {
-    showSystemCallNotification(friend, call);
-  }
+  await showSystemCallNotification(friend, call);
 
   $('accept-call').onclick = () => acceptIncomingCall();
   $('decline-call').onclick = async () => {

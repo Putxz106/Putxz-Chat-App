@@ -869,7 +869,7 @@ function createCleanMicPipeline(rawStream) {
 }
 
 /* ============================================================================
-   SOUND ENGINE
+   SOUND ENGINE (PREVIEW / IN-APP FALLBACK; NOTIF SISTEM PAKAI JALUR NOTIFIKASI)
    ============================================================================ */
 function playSynthTone(type = 'chat') {
   try {
@@ -949,7 +949,7 @@ function stopCallRingtone() {
 }
 
 /* ============================================================================
-   SYSTEM NOTIFICATIONS
+   SYSTEM NOTIFICATIONS (MENGGUNAKAN JALUR NOTIFIKASI SISTEM, BUKAN MEDIA)
    ============================================================================ */
 let cachedBadgePng = null;
 function buildNotificationBadgePng() {
@@ -1049,7 +1049,6 @@ async function showSystemChatNotification(sender, message) {
 
   const prefs = getLocalPrefs();
   const muteAll = Boolean(prefs.muteAllChatSounds);
-  const customSound = getActiveCustomSound('chat');
 
   if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
     try {
@@ -1064,10 +1063,6 @@ async function showSystemChatNotification(sender, message) {
         previewImage = await getSignedMedia(message.media_path, 'chat-media') || undefined;
       }
 
-      if (!muteAll && customSound?.dataUrl) {
-        playSoundAssetOrTone('chat', customSound, false);
-      }
-
       await reg.showNotification(sender.display_name, {
         body: preview,
         icon: avatarPng,
@@ -1075,7 +1070,7 @@ async function showSystemChatNotification(sender, message) {
         image: previewImage,
         tag: `putxz-chat-${sender.id}`,
         renotify: true,
-        silent: muteAll || Boolean(customSound?.dataUrl),
+        silent: muteAll,
         timestamp: message.created_at ? new Date(message.created_at).getTime() : Date.now(),
         vibrate: muteAll ? undefined : [150, 70, 150],
         data: {
@@ -1098,14 +1093,15 @@ async function showSystemChatNotification(sender, message) {
     }
   }
 
-  if (!muteAll) playSoundAssetOrTone('chat', customSound, false);
+  if (!muteAll && document.visibilityState === 'visible') {
+    playSoundAssetOrTone('chat', getActiveCustomSound('chat'), false);
+  }
 }
 
 async function showSystemCallNotification(caller, call) {
   const prefs = getLocalPrefs();
   const muteAll = Boolean(prefs.muteAllCallSounds);
   const isVideo = call.kind === 'video';
-  const customSound = getActiveCustomSound('call');
 
   if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
     try {
@@ -1114,10 +1110,6 @@ async function showSystemCallNotification(caller, call) {
       const avatarPng = await buildNotificationAvatarPng(caller);
       const badgePng = buildNotificationBadgePng();
 
-      if (!muteAll && customSound?.dataUrl) {
-        startCallRingtone();
-      }
-
       await reg.showNotification(caller.display_name, {
         body: isVideo ? 'Panggilan video masuk · Putxz Chat' : 'Panggilan suara masuk · Putxz Chat',
         icon: avatarPng,
@@ -1125,7 +1117,7 @@ async function showSystemCallNotification(caller, call) {
         tag: `putxz-call-${call.id}`,
         requireInteraction: true,
         renotify: true,
-        silent: muteAll || Boolean(customSound?.dataUrl),
+        silent: muteAll,
         vibrate: muteAll ? undefined : [320, 140, 320, 140, 320],
         data: {
           kind: 'call',
@@ -1146,7 +1138,7 @@ async function showSystemCallNotification(caller, call) {
     }
   }
 
-  if (document.visibilityState === 'visible') {
+  if (document.visibilityState === 'visible' && !muteAll) {
     startCallRingtone();
   }
 }
@@ -3725,9 +3717,9 @@ function renderSettings() {
 
     <section class="settings-card">
       <h3>Suara & Notifikasi</h3>
-      <p class="modal-help" style="margin-bottom:10px">Ketuk pilihan suara untuk membuka daftar suara yang tersedia lalu pilih untuk memasangnya.</p>
+      <p class="modal-help" style="margin-bottom:10px">Notifikasi memakai jalur notifikasi sistem HP. Ketuk pilihan suara untuk preview/daftar suara.</p>
       <div class="settings-row">
-        <div><strong>Tes notifikasi sistem HP</strong><small>Cek tampilan notif, avatar, dan suara.</small></div>
+        <div><strong>Tes notifikasi sistem HP</strong><small>Cek tampilan notif, avatar, dan suara notifikasi.</small></div>
         <button type="button" id="test-system-notif" class="btn primary small">Tes Notif</button>
       </div>
       <div class="settings-row">
@@ -3853,22 +3845,22 @@ function renderSettings() {
   $('test-system-notif').addEventListener('click', async () => {
     await requestNotificationPermissionIfNeeded();
     const customSound = getActiveCustomSound('chat');
-    if (customSound?.dataUrl) playSoundAssetOrTone('chat', customSound, false);
+    const muteAll = Boolean(getLocalPrefs().muteAllChatSounds);
     if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
       const reg = await navigator.serviceWorker.ready;
       const avatarPng = await buildNotificationAvatarPng(profile);
       const badgePng = buildNotificationBadgePng();
       await reg.showNotification(profile.display_name, {
-        body: `Tes notifikasi · Suara: ${customSound ? customSound.name : 'Default Sistem HP'}`,
+        body: `Tes notifikasi sistem · Pilihan: ${customSound ? customSound.name : 'Default Sistem HP'}`,
         icon: avatarPng,
         badge: badgePng,
         tag: 'putxz-test-notif',
         renotify: true,
-        silent: Boolean(customSound?.dataUrl),
-        vibrate: [150, 70, 150]
+        silent: muteAll,
+        vibrate: muteAll ? undefined : [150, 70, 150]
       });
-    } else if (!customSound?.dataUrl) {
-      playSynthTone('chat');
+    } else if (!muteAll) {
+      playSoundAssetOrTone('chat', customSound, false);
     }
   });
 

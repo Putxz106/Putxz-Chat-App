@@ -14,34 +14,8 @@ self.addEventListener('notificationclick', (event) => {
 
   notification.close();
 
-  // 1. Balas chat langsung dari notifikasi TANPA membuka web/APK
-  if (action === 'reply' && replyText && data.supabaseUrl && data.publishableKey && data.accessToken && data.conversationId && data.userId) {
-    event.waitUntil((async () => {
-      try {
-        await fetch(`${data.supabaseUrl}/rest/v1/messages`, {
-          method: 'POST',
-          headers: {
-            apikey: data.publishableKey,
-            Authorization: `Bearer ${data.accessToken}`,
-            'Content-Type': 'application/json',
-            Prefer: 'return=minimal'
-          },
-          body: JSON.stringify({
-            conversation_id: data.conversationId,
-            sender_id: data.userId,
-            kind: 'text',
-            body: replyText
-          })
-        });
-      } catch {}
-
-      const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      for (const client of allClients) {
-        client.postMessage({ type: 'BACKGROUND_REPLY_SENT', senderId: data.senderId });
-      }
-    })());
-    return;
-  }
+  // Web/PWA notifications do not provide a portable inline text-reply field.
+  // Open the conversation instead; true RemoteInput reply needs a native Android plugin.
 
   // 2. Tandai dibaca di background tanpa membuka web/APK
   if (action === 'mark_read' && data.supabaseUrl && data.publishableKey && data.accessToken && data.conversationId && data.userId) {

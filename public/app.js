@@ -85,7 +85,14 @@ let selectedCallIds = new Set();
 
 let ringtoneInterval = null;
 let activeRingAudio = null;
+let activeChatAlertAudio = null;
 let nativeChannelsReady = false;
+let musicQueue = [];
+let currentMusicIndex = -1;
+let musicSearchSequence = 0;
+let musicObjectUrl = null;
+let currentMusicTrack = null;
+let previousAppView = 'chats';
 
 const THEMES = [
   ['liquid-glass','Liquid Glass','Frosted glass, blur, clean surfaces'],
@@ -332,7 +339,7 @@ function ensureResponsiveThemeStyles() {
       width: 100% !important;
       max-width: 100vw !important;
       display: grid !important;
-      grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+      grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
       align-items: center !important;
       gap: 4px !important;
       padding: 8px 10px max(10px, env(safe-area-inset-bottom, 10px)) !important;
@@ -667,6 +674,89 @@ function ensureResponsiveThemeStyles() {
   document.head.appendChild(style);
 }
 
+/* ============================================================================
+   MEDIA STORAGE (IndexedDB): AUDIO TIDAK LAGI DISIMPAN DI localStorage
+   ============================================================================ */
+let mediaDbPromise = null;
+function openPutxzMediaDB() {
+  if (mediaDbPromise) return mediaDbPromise;
+  mediaDbPromise = new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) return reject(new Error('Penyimpanan audio tidak didukung browser ini.'));
+    const request = indexedDB.open('putxz-media-v1', 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains('sounds')) db.createObjectStore('sounds', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('music')) db.createObjectStore('music', { keyPath: 'id' });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Gagal membuka penyimpanan audio.'));
+  });
+  return mediaDbPromise;
+}
+async function mediaDbPut(storeName, value) {
+  const db = await openPutxzMediaDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    tx.objectStore(storeName).put(value);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error || new Error('Gagal menyimpan audio.'));
+    tx.onabort = () => reject(tx.error || new Error('Penyimpanan audio dibatalkan.'));
+  });
+}
+async function mediaDbGet(storeName, id) {
+  const db = await openPutxzMediaDB();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(storeName, 'readonly').objectStore(storeName).get(id);
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => reject(request.error || new Error('Gagal membaca penyimpanan audio.'));
+  });
+}
+async function mediaDbGetAll(storeName) {
+  const db = await openPutxzMediaDB();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(storeName, 'readonly').objectStore(storeName).getAll();
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error || new Error('Gagal membaca daftar audio.'));
+  });
+}
+async function mediaDbDelete(storeName, id) {
+  const db = await openPutxzMediaDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    tx.objectStore(storeName).delete(id);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error || new Error('Gagal menghapus audio.'));
+  });
+}
+function dataUrlToBlob(dataUrl) {
+  const parts = String(dataUrl || '').split(',');
+  if (parts.length < 2) throw new Error('Data suara lama tidak valid.');
+  const mime = (parts[0].match(/data:([^;]+)/) || [])[1] || 'audio/mpeg';
+  const binary = atob(parts[1]);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+async function migrateLegacySoundFiles() {
+  for (const type of ['chat', 'call']) {
+    const list = getSoundLibrary(type);
+    let changed = false;
+    const clean = [];
+    for (const item of list) {
+      if (item?.id && item.dataUrl) {
+        try {
+          await mediaDbPut('sounds', { id: item.id, blob: dataUrlToBlob(item.dataUrl), name: item.name || 'Suara', type });
+          clean.push({ id: item.id, name: item.name || 'Suara', sub: item.sub || 'Suara kustom' });
+          changed = true;
+        } catch (error) { console.warn('Migrasi suara lama gagal:', error); clean.push(item); }
+      } else if (item?.id) clean.push({ id: item.id, name: item.name || 'Suara', sub: item.sub || 'Suara kustom' });
+    }
+    if (changed) {
+      try { saveLocalPrefs({ [`soundLibrary_${type}`]: clean }); } catch (error) { console.warn('Metadata suara lama belum dapat dirapikan:', error); }
+    }
+  }
+}
+
 function getLocalPrefs() {
   try {
     return JSON.parse(localStorage.getItem(`putxz-prefs-${me?.id || 'guest'}`) || '{}');
@@ -750,6 +840,44 @@ function getSoundLibrary(type) {
   const prefs = getLocalPrefs();
   const list = prefs[`soundLibrary_${normalized}`];
   return Array.isArray(list) ? list : [];
+}
+async function playCustomSoundById(id, { loop = false, type = 'chat' } = {}) {
+  if (!id || id === 'default') return false;
+  try {
+    const record = await mediaDbGet('sounds', id);
+    const legacy = getSoundLibrary(type).find(item => item.id === id && item.dataUrl);
+    const blob = record?.blob || (legacy?.dataUrl ? dataUrlToBlob(legacy.dataUrl) : null);
+    if (!blob) throw new Error('File suara tidak ditemukan. Impor ulang suaranya.');
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.__putxzObjectUrl = url;
+    audio.preload = 'auto';
+    audio.volume = 1;
+    audio.loop = loop;
+    audio.addEventListener('ended', () => URL.revokeObjectURL(url), { once: true });
+    audio.addEventListener('error', () => URL.revokeObjectURL(url), { once: true });
+    if (type === 'call') {
+      stopCallRingtone();
+      activeRingAudio = audio;
+    } else {
+      if (activeChatAlertAudio) {
+        try { activeChatAlertAudio.pause(); } catch {}
+        try { if (activeChatAlertAudio.__putxzObjectUrl) URL.revokeObjectURL(activeChatAlertAudio.__putxzObjectUrl); } catch {}
+      }
+      activeChatAlertAudio = audio;
+    }
+    await audio.play();
+    return true;
+  } catch (error) {
+    console.debug('Custom sound playback:', error);
+    return false;
+  }
+}
+async function playSelectedCustomSound(type, options = {}) {
+  const normalized = type === 'videocall' ? 'call' : type;
+  const id = getSelectedSoundId(normalized);
+  if (id === 'default') return false;
+  return playCustomSoundById(id, { ...options, type: normalized });
 }
 function getSelectedSoundId(type) {
   const normalized = type === 'videocall' ? 'call' : type;
@@ -874,6 +1002,7 @@ function stopCallRingtone() {
   ringtoneInterval = null;
   if (activeRingAudio) {
     try { activeRingAudio.pause(); activeRingAudio.currentTime = 0; } catch {}
+    try { if (activeRingAudio.__putxzObjectUrl) URL.revokeObjectURL(activeRingAudio.__putxzObjectUrl); } catch {}
     activeRingAudio = null;
   }
 }
@@ -1080,12 +1209,14 @@ async function showSystemChatNotification(sender, message) {
   const prefs = getLocalPrefs();
   const muteAll = Boolean(prefs.muteAllChatSounds);
   const preview = formatPreview(message);
+  const customSoundPlaying = !muteAll && document.visibilityState === 'visible'
+    ? await playSelectedCustomSound('chat') : false;
 
   // 1. Prioritaskan Native Capacitor LocalNotifications (masuk stream Notifikasi Android)
   const sentNative = await sendNativeAndroidNotification({
     title: sender.display_name,
     body: preview,
-    channelId: muteAll ? 'putxz_silent_notif' : 'putxz_chat_notif',
+    channelId: (muteAll || customSoundPlaying) ? 'putxz_silent_notif' : 'putxz_chat_notif',
     extra: { kind: 'chat', senderId: sender.id, conversationId: message.conversation_id }
   });
   if (sentNative) return;
@@ -1110,9 +1241,9 @@ async function showSystemChatNotification(sender, message) {
         image: previewImage,
         tag: `putxz-chat-${sender.id}`,
         renotify: true,
-        silent: muteAll,
+        silent: muteAll || customSoundPlaying,
         timestamp: message.created_at ? new Date(message.created_at).getTime() : Date.now(),
-        vibrate: muteAll ? undefined : [150, 70, 150],
+        vibrate: muteAll || customSoundPlaying ? undefined : [150, 70, 150],
         data: {
           kind: 'chat',
           senderId: sender.id,
@@ -1123,7 +1254,7 @@ async function showSystemChatNotification(sender, message) {
           accessToken: currentSess?.access_token || ''
         },
         actions: [
-          { action: 'reply', type: 'text', title: 'Balas', placeholder: `Balas ${sender.display_name}...` },
+          { action: 'open_chat', title: 'Buka chat' },
           { action: 'mark_read', title: 'Tandai dibaca' }
         ]
       });
@@ -1138,12 +1269,14 @@ async function showSystemCallNotification(caller, call) {
   const muteAll = Boolean(prefs.muteAllCallSounds);
   const isVideo = call.kind === 'video';
   const bodyText = isVideo ? 'Panggilan video masuk · Putxz Massager' : 'Panggilan suara masuk · Putxz Massager';
+  const customSoundPlaying = !muteAll && document.visibilityState === 'visible'
+    ? await playSelectedCustomSound('call', { loop: true }) : false;
 
   // 1. Prioritaskan Native Capacitor LocalNotifications (masuk stream Notifikasi Android)
   const sentNative = await sendNativeAndroidNotification({
     title: caller.display_name,
     body: bodyText,
-    channelId: muteAll ? 'putxz_silent_notif' : 'putxz_call_notif',
+    channelId: (muteAll || customSoundPlaying) ? 'putxz_silent_notif' : 'putxz_call_notif',
     extra: { kind: 'call', callId: call.id, callerId: caller.id }
   });
   if (sentNative) return;
@@ -1163,8 +1296,8 @@ async function showSystemCallNotification(caller, call) {
         tag: `putxz-call-${call.id}`,
         requireInteraction: true,
         renotify: true,
-        silent: muteAll,
-        vibrate: muteAll ? undefined : [320, 140, 320, 140, 320],
+        silent: muteAll || customSoundPlaying,
+        vibrate: muteAll || customSoundPlaying ? undefined : [320, 140, 320, 140, 320],
         data: {
           kind: 'call',
           callId: call.id,
@@ -1187,6 +1320,12 @@ async function showSystemCallNotification(caller, call) {
 /* ============================================================================
    KEYBOARD VIEWPORT & TOMBOL BACK HP
    ============================================================================ */
+window.addEventListener('pagehide', () => {
+  try { $('music-audio')?.pause(); } catch {}
+  if (musicObjectUrl) { URL.revokeObjectURL(musicObjectUrl); musicObjectUrl = null; }
+  stopCallRingtone();
+});
+
 function setupViewportSync() {
   let prevKb = 0;
   const sync = () => {
@@ -1220,8 +1359,9 @@ function setupViewportSync() {
 }
 
 function setupBackNavigationGuard() {
-  history.replaceState({ screen: 'home' }, '');
-  window.addEventListener('popstate', () => {
+  history.replaceState({ screen: 'root' }, '');
+  history.pushState({ screen: 'home' }, '');
+  window.addEventListener('popstate', async () => {
     if (!$('media-lightbox').classList.contains('hidden')) {
       closeLightbox();
       history.pushState({ screen: currentChat ? 'chat' : 'home' }, '');
@@ -1247,8 +1387,14 @@ function setupBackNavigationGuard() {
       history.pushState({ screen: 'home' }, '');
       return;
     }
+    if ($('music-screen') && !$('music-screen').classList.contains('hidden')) {
+      closeMusicDashboard();
+      history.pushState({ screen: 'home' }, '');
+      return;
+    }
     if (!$('chat-screen').classList.contains('hidden') && currentChat) {
-      leaveChatScreen();
+      await leaveChatScreen();
+      history.pushState({ screen: 'home' }, '');
       return;
     }
   });
@@ -1297,6 +1443,7 @@ function showScreen(name) {
   $('login-screen').classList.toggle('hidden', name !== 'login');
   $('app-shell').classList.toggle('hidden', name !== 'app');
   $('chat-screen').classList.toggle('hidden', name !== 'chat');
+  $('music-screen')?.classList.toggle('hidden', name !== 'music');
 }
 function setView(view) {
   activeView = view;
@@ -1313,6 +1460,196 @@ function setView(view) {
   if (view === 'settings') renderSettings();
   showScreen('app');
 }
+/* ============================================================================
+   MUSIC DASHBOARD + PLAYER
+   - Audio HTML element stays alive while switching back to chat.
+   - Search/stream API is proxied through /api/music to an optional Kotlin bridge.
+   ============================================================================ */
+function openMusicDashboard() {
+  if ($('music-screen').classList.contains('hidden')) {
+    previousAppView = activeView || 'chats';
+    history.pushState({ screen: 'music' }, '');
+  }
+  showScreen('music');
+  renderLocalMusicLibrary().catch(error => console.debug('Music library:', error));
+  updateMusicPlayerUi();
+}
+function closeMusicDashboard() {
+  $('music-screen')?.classList.add('hidden');
+  showScreen('app');
+  setView(previousAppView || 'chats');
+}
+function musicArtwork(track, className = 'music-cover') {
+  const image = track?.thumbnail || track?.artwork || track?.image || '';
+  if (image && /^https:\/\//i.test(image)) return `<div class="${className}"><img src="${escapeHtml(image)}" alt="" loading="lazy"></div>`;
+  const initialsText = escapeHtml((track?.title || '♪').slice(0, 1).toUpperCase());
+  return `<div class="${className} music-cover-fallback"><span>${initialsText}</span></div>`;
+}
+function normalizeMusicTrack(raw, index = 0) {
+  const id = String(raw?.id || raw?.videoId || raw?.video_id || raw?.url || `track-${index}`);
+  return {
+    id,
+    title: String(raw?.title || raw?.name || 'Tanpa judul'),
+    artist: String(raw?.artist || raw?.author || raw?.artists?.map?.(a => a.name || a).join(', ') || 'Artis tidak diketahui'),
+    thumbnail: raw?.thumbnail || raw?.artwork || raw?.image || raw?.thumbnails?.[0]?.url || '',
+    duration: String(raw?.duration || raw?.durationText || ''),
+    audioUrl: raw?.audioUrl || raw?.audio_url || raw?.streamUrl || raw?.stream_url || '',
+    source: raw?.source || 'Metrolist bridge',
+    raw
+  };
+}
+function renderMusicTrackRows(tracks, containerId) {
+  const container = $(containerId);
+  if (!container) return;
+  if (!tracks.length) {
+    container.innerHTML = '<div class="music-empty">Belum ada lagu di sini.</div>';
+    return;
+  }
+  container.innerHTML = tracks.map((track, index) => `
+    <button type="button" class="music-track-row" data-music-track-index="${index}" data-music-container="${containerId}">
+      ${musicArtwork(track, 'music-track-art')}
+      <span class="music-track-copy"><strong>${escapeHtml(track.title)}</strong><small>${escapeHtml(track.artist)}${track.duration ? ` · ${escapeHtml(track.duration)}` : ''}</small></span>
+      <span class="music-track-play">▶</span>
+    </button>
+  `).join('');
+  container.querySelectorAll('[data-music-track-index]').forEach(button => button.addEventListener('click', () => {
+    const track = tracks[Number(button.dataset.musicTrackIndex)];
+    if (track) playMusicTrack(track, tracks).catch(error => toast(error.message || 'Lagu gagal diputar.', 'error'));
+  }));
+}
+async function renderLocalMusicLibrary() {
+  const stored = await mediaDbGetAll('music');
+  const tracks = stored.map((item, index) => ({
+    id: item.id, title: item.title || item.name || 'Audio lokal', artist: item.artist || 'File perangkat',
+    thumbnail: item.thumbnail || '', duration: item.duration || '', blob: item.blob, local: true, _index: index
+  }));
+  renderMusicTrackRows(tracks, 'music-local-list');
+}
+async function searchMetrolistMusic(query) {
+  const seq = ++musicSearchSequence;
+  const q = String(query || '').trim();
+  if (!q) return toast('Tulis judul lagu atau nama artis dulu.', 'error');
+  $('music-search-status').textContent = 'Mencari lagu…';
+  $('music-search-results').classList.remove('hidden');
+  $('music-search-results-list').innerHTML = '<div class="music-empty">Menghubungi music backend…</div>';
+  try {
+    const response = await fetch(`/api/music?action=search&q=${encodeURIComponent(q)}`, { cache: 'no-store' });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || 'Music backend belum tersedia.');
+    if (seq !== musicSearchSequence) return;
+    const items = Array.isArray(payload) ? payload : (payload.items || payload.results || payload.data || []);
+    const tracks = items.map(normalizeMusicTrack);
+    $('music-search-status').textContent = `${tracks.length} hasil`;
+    renderMusicTrackRows(tracks, 'music-search-results-list');
+  } catch (error) {
+    if (seq !== musicSearchSequence) return;
+    $('music-search-status').textContent = 'Backend belum tersambung';
+    $('music-search-results-list').innerHTML = `<div class="music-empty">${escapeHtml(error.message)}<br><small>InnerTubeX perlu dijalankan di backend Kotlin/JVM, lalu sambungkan lewat METROLIST_API_URL di Vercel.</small></div>`;
+  }
+}
+async function playMusicTrack(track, queue = [track]) {
+  if (!track) return;
+  let sourceUrl = track.audioUrl || '';
+  if (musicObjectUrl) { URL.revokeObjectURL(musicObjectUrl); musicObjectUrl = null; }
+  if (track.local && track.blob) {
+    musicObjectUrl = URL.createObjectURL(track.blob);
+    sourceUrl = musicObjectUrl;
+  } else if (!sourceUrl && track.id) {
+    const response = await fetch(`/api/music?action=stream&id=${encodeURIComponent(track.id)}`, { cache: 'no-store' });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || 'Stream lagu tidak tersedia.');
+    sourceUrl = payload.audioUrl || payload.audio_url || payload.streamUrl || payload.stream_url || '';
+  }
+  if (!sourceUrl || !/^https:\/\//i.test(sourceUrl) && !sourceUrl.startsWith('blob:')) {
+    throw new Error('Backend belum mengirim URL audio yang dapat diputar.');
+  }
+  musicQueue = queue;
+  currentMusicIndex = Math.max(0, queue.findIndex(item => String(item.id) === String(track.id)));
+  currentMusicTrack = track;
+  const audio = $('music-audio');
+  audio.src = sourceUrl;
+  audio.load();
+  await audio.play();
+  if ('mediaSession' in navigator && 'MediaMetadata' in window) {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.title, artist: track.artist, album: 'Putxz Music',
+      artwork: track.thumbnail ? [{ src: track.thumbnail, sizes: '512x512', type: 'image/jpeg' }] : []
+    });
+    try { navigator.mediaSession.setActionHandler('play', () => audio.play()); } catch {}
+    try { navigator.mediaSession.setActionHandler('pause', () => audio.pause()); } catch {}
+    try { navigator.mediaSession.setActionHandler('nexttrack', playNextMusicTrack); } catch {}
+    try { navigator.mediaSession.setActionHandler('previoustrack', playPreviousMusicTrack); } catch {}
+  }
+  updateMusicPlayerUi();
+}
+async function playNextMusicTrack() {
+  if (!musicQueue.length) return;
+  const next = (currentMusicIndex + 1) % musicQueue.length;
+  await playMusicTrack(musicQueue[next], musicQueue);
+}
+async function playPreviousMusicTrack() {
+  if (!musicQueue.length) return;
+  const next = (currentMusicIndex - 1 + musicQueue.length) % musicQueue.length;
+  await playMusicTrack(musicQueue[next], musicQueue);
+}
+function updateMusicPlayerUi() {
+  const track = currentMusicTrack;
+  $('music-now-title').textContent = track?.title || 'Belum ada lagu diputar';
+  $('music-now-artist').textContent = track?.artist || 'Cari musik atau impor audio';
+  $('music-now-art').innerHTML = track?.thumbnail && /^https:\/\//i.test(track.thumbnail)
+    ? `<img src="${escapeHtml(track.thumbnail)}" alt="" loading="lazy">`
+    : `<span>${escapeHtml((track?.title || '♪').slice(0, 1).toUpperCase())}</span>`;
+  $('music-play-toggle').textContent = $('music-audio').paused ? '▶' : 'Ⅱ';
+  $('music-mini-player').classList.toggle('has-track', Boolean(track));
+}
+async function importLocalMusicFiles(files) {
+  const selected = Array.from(files || []).filter(file => file.type.startsWith('audio/') || /\.(mp3|m4a|aac|ogg|opus|wav|flac|webm)$/i.test(file.name || ''));
+  if (!selected.length) return toast('Pilih file audio yang didukung.', 'error');
+  try {
+    for (const file of selected) {
+      const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      await mediaDbPut('music', { id, title: file.name.replace(/\.[^.]+$/, ''), artist: 'File perangkat', blob: file, addedAt: Date.now() });
+    }
+    await renderLocalMusicLibrary();
+    toast(`${selected.length} file audio ditambahkan ke koleksi.`, 'success');
+  } catch (error) { toast(error.message || 'Gagal menyimpan file audio.', 'error'); }
+}
+function setupMusicDashboard() {
+  $('music-back').addEventListener('click', () => history.back());
+  $('music-search-form').addEventListener('submit', event => {
+    event.preventDefault();
+    searchMetrolistMusic($('music-search-input').value);
+  });
+  $('music-import-button').addEventListener('click', () => $('music-import-input').click());
+  $('music-import-input').addEventListener('change', event => {
+    importLocalMusicFiles(event.target.files);
+    event.target.value = '';
+  });
+  $('music-play-toggle').addEventListener('click', async () => {
+    const audio = $('music-audio');
+    if (!currentMusicTrack) return;
+    if (audio.paused) await audio.play().catch(error => toast(error.message, 'error'));
+    else audio.pause();
+    updateMusicPlayerUi();
+  });
+  $('music-next').addEventListener('click', () => playNextMusicTrack().catch(error => toast(error.message, 'error')));
+  $('music-previous').addEventListener('click', () => playPreviousMusicTrack().catch(error => toast(error.message, 'error')));
+  $('music-audio').addEventListener('play', updateMusicPlayerUi);
+  $('music-audio').addEventListener('pause', updateMusicPlayerUi);
+  $('music-audio').addEventListener('ended', () => playNextMusicTrack().catch(() => updateMusicPlayerUi()));
+  $('music-audio').addEventListener('timeupdate', () => {
+    const audio = $('music-audio');
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      $('music-progress').style.width = `${(audio.currentTime / audio.duration) * 100}%`;
+    }
+  });
+  document.querySelectorAll('#music-screen [data-music-query]').forEach(button => button.addEventListener('click', () => {
+    $('music-search-input').value = button.dataset.musicQuery;
+    searchMetrolistMusic(button.dataset.musicQuery);
+  }));
+  $('music-import-inline').addEventListener('click', () => $('music-import-input').click());
+}
+
 function formatPreview(message) {
   if (!message) return 'Mulai percakapan';
   if (message.deleted_at) return 'Pesan dihapus';
@@ -1385,19 +1722,27 @@ async function startApplication() {
   await refreshStoriesStrip();
   await renderChatList();
   await loadStickers();
+  migrateLegacySoundFiles().catch(error => console.debug('Sound migration:', error));
   startHeartbeat();
   subscribeFriendsAndCalls();
   requestNotificationPermissionIfNeeded();
   flushPendingMessages().catch(() => {});
 
   const LocalNotif = getCapacitorLocalNotifications();
-  if (LocalNotif) {
-    LocalNotif.addListener('localNotificationActionPerformed', (notificationAction) => {
-      const extra = notificationAction?.notification?.extra;
-      if (extra?.senderId) {
-        openChat(extra.senderId);
-      }
-    }).catch(() => {});
+  if (LocalNotif && typeof LocalNotif.addListener === 'function') {
+    try {
+      const listenerResult = LocalNotif.addListener('localNotificationActionPerformed', (notificationAction) => {
+        const extra = notificationAction?.notification?.extra;
+        if (extra?.senderId) openChat(extra.senderId);
+        if (extra?.kind === 'call' && extra?.callerId) {
+          const caller = friends.find(friend => friend.id === extra.callerId);
+          if (caller && extra.callId) toast(`Panggilan dari ${caller.display_name}. Buka aplikasi untuk mengangkat.`, 'success');
+        }
+      });
+      if (listenerResult && typeof listenerResult.then === 'function') listenerResult.catch(error => console.debug('Native notification listener:', error));
+    } catch (error) {
+      console.debug('Native notification listener tidak tersedia:', error);
+    }
   }
 
   const params = new URLSearchParams(window.location.search);
@@ -3363,7 +3708,7 @@ function openSoundPickerModal(type) {
 
   openModal(labelTitle, `
     <div class="modal-form">
-      <p class="modal-help">Nada notifikasi memakai stream <b>Notifikasi</b> sistem HP (bukan volume Media).</p>
+      <p class="modal-help">Catatan: PWA tidak dapat mengganti suara channel notifikasi Android. File impor disimpan untuk pratinjau dan pemutaran saat aplikasi aktif.</p>
       <div class="owner-account-browser" style="max-height:300px">
         ${items.map(item => {
           const isSelected = activeId === item.id;
@@ -3405,7 +3750,8 @@ function openSoundPickerModal(type) {
       const sid = btn.dataset.chooseSound;
       saveLocalPrefs({ [`selectedSoundId_${normalized}`]: sid });
       const chosen = sid === 'default' ? null : getSoundLibrary(normalized).find(x => x.id === sid);
-      await triggerPreviewSystemNotification(normalized, chosen ? chosen.name : 'Default Sistem HP');
+      if (chosen) await playCustomSoundById(sid, { type: normalized, loop: false });
+      else await triggerPreviewSystemNotification(normalized, 'Default Sistem HP');
       closeModal();
       renderSettings();
       toast(`${labelTitle}: ${chosen ? chosen.name : 'Default Sistem HP'}`, 'success');
@@ -3416,26 +3762,29 @@ function openSoundPickerModal(type) {
 async function importCustomSoundFile(type, file, onDone = null) {
   const normalized = type === 'videocall' ? 'call' : type;
   if (!file) return;
-  if (file.size > 4 * 1024 * 1024) {
-    return toast('Ukuran file suara maksimal 4 MB.', 'error');
+  if (!file.type.startsWith('audio/') && !/\.(mp3|m4a|aac|ogg|opus|wav|flac|webm)$/i.test(file.name || '')) {
+    return toast('Pilih file audio yang valid.', 'error');
   }
-  const reader = new FileReader();
-  reader.onload = async () => {
-    const dataUrl = reader.result;
+  if (file.size > 10 * 1024 * 1024) {
+    return toast('Ukuran file suara maksimal 10 MB.', 'error');
+  }
+  try {
     const cleanName = (file.name || `suara-${Date.now()}`).replace(/\.[a-z0-9]+$/i, '').slice(0, 36);
-    const id = `${normalized}-${Date.now()}`;
-    const existing = getSoundLibrary(normalized);
-    const nextList = [{ id, name: cleanName, sub: file.name, dataUrl }, ...existing];
+    const id = `${normalized}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    await mediaDbPut('sounds', { id, name: cleanName, type: normalized, blob: file });
+    const existing = getSoundLibrary(normalized).filter(item => !item.dataUrl);
     saveLocalPrefs({
-      [`soundLibrary_${normalized}`]: nextList,
+      [`soundLibrary_${normalized}`]: [{ id, name: cleanName, sub: file.name }, ...existing],
       [`selectedSoundId_${normalized}`]: id
     });
-    await triggerPreviewSystemNotification(normalized, cleanName);
+    await playCustomSoundById(id, { type: normalized, loop: false });
     renderSettings();
-    toast(`Suara "${cleanName}" berhasil diimpor & dipasang.`, 'success');
+    toast(`File "${cleanName}" tersimpan. Suara kustom dipakai saat aplikasi terbuka.`, 'success');
     if (typeof onDone === 'function') onDone();
-  };
-  reader.readAsDataURL(file);
+  } catch (error) {
+    console.error('Import custom sound:', error);
+    toast(error.message || 'Gagal mengimpor suara. Periksa ruang penyimpanan perangkat.', 'error');
+  }
 }
 
 function getPrivacySummaryLabel(category) {
@@ -3768,9 +4117,9 @@ function renderSettings() {
 
     <section class="settings-card">
       <h3>Suara & Notifikasi</h3>
-      <p class="modal-help" style="margin-bottom:10px">Notifikasi memakai channel <b>Notifikasi Sistem HP</b> (bukan jalur Media).</p>
+      <p class="modal-help" style="margin-bottom:10px">Nada notifikasi saat aplikasi berjalan memakai file impor. Saat aplikasi di latar, nada tetap mengikuti channel notifikasi Android.</p>
       <div class="settings-row">
-        <div><strong>Tes notifikasi sistem HP</strong><small>Uji suara notifikasi lewat stream Notifikasi Android.</small></div>
+        <div><strong>Tes notifikasi sistem HP</strong><small>Uji nada bawaan Android. Nada impor dipratinjau saat dipilih.</small></div>
         <button type="button" id="test-system-notif" class="btn primary small">Tes Notif</button>
       </div>
       <div class="settings-row">
@@ -4813,7 +5162,8 @@ function bindEvents() {
     catch (error) { toast(error.message, 'error'); } finally { setBusy(button, false); }
   });
 
-  document.querySelectorAll('.nav-item').forEach(btn => btn.addEventListener('click', () => setView(btn.dataset.view)));
+  document.querySelectorAll('.nav-item').forEach(btn => btn.addEventListener('click', () => btn.dataset.view === 'music' ? openMusicDashboard() : setView(btn.dataset.view)));
+  setupMusicDashboard();
   $('my-avatar-button').addEventListener('click', () => setView('settings'));
   $('requests-button').addEventListener('click', showFriendRequests);
   $('new-friend-button').addEventListener('click', openFindFriends);
@@ -4829,7 +5179,7 @@ function bindEvents() {
   });
   $('clear-search').addEventListener('click', () => { $('global-search').value = ''; $('clear-search').classList.add('hidden'); $('search-results').classList.add('hidden'); });
 
-  $('chat-back').addEventListener('click', () => history.back());
+  $('chat-back').addEventListener('click', () => { if (currentChat) history.back(); else { leaveChatScreen(); } });
   $('chat-profile-button').addEventListener('click', async () => {
     if (!currentChat) return;
     const { data } = await supabase.rpc('search_users', { search_text: currentChat.username });
@@ -4945,7 +5295,7 @@ async function boot() {
   try {
     await loadConfig();
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      navigator.serviceWorker.register('/sw.js?v=6.2.0').catch(() => {});
     }
     const { data:{ session: current } } = await supabase.auth.getSession();
     if (current?.user) { session = current; me = current.user; await loadMyProfile(); await startApplication(); }

@@ -7,7 +7,7 @@
   <meta name="description" content="Putxz Chat — ruang pesan pribadi.">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=6.1.0">
+  <link rel="stylesheet" href="/styles.css?v=6.2.0">
   <title>Putxz Chat</title>
 </head>
 <body data-theme="liquid-glass" data-mode="light">
@@ -77,10 +77,64 @@
     <nav class="bottom-nav" aria-label="Navigasi utama">
       <button class="nav-item active" data-view="chats"><span class="nav-icon">☷</span><small>Chat</small></button>
       <button class="nav-item" data-view="status"><span class="nav-icon">◉</span><small>Status</small></button>
+      <button class="nav-item" data-view="music"><span class="nav-icon">♫</span><small>Lagu</small></button>
       <button class="nav-item" data-view="calls"><span class="nav-icon">↗</span><small>Riwayat Call</small></button>
       <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span><small>Pengaturan</small></button>
     </nav>
   </div>
+
+
+
+  <section id="music-screen" class="music-screen hidden" aria-label="Dashboard musik">
+    <header class="music-header">
+      <button id="music-back" class="music-back" type="button" aria-label="Kembali ke chat">‹</button>
+      <div class="music-head-copy"><small>PUTXZ MUSIC</small><h1>Beranda</h1></div>
+      <button id="music-import-button" class="music-profile-button" type="button" aria-label="Impor lagu">＋</button>
+      <input id="music-import-input" type="file" accept="audio/*,.mp3,.m4a,.flac,.ogg,.wav" multiple hidden>
+    </header>
+    <main class="music-main">
+      <form id="music-search-form" class="music-search-form">
+        <span>⌕</span><input id="music-search-input" type="search" placeholder="Cari lagu, artis, atau album…" autocomplete="off">
+        <button type="submit">Cari</button>
+      </form>
+      <div id="music-search-results" class="music-results-section hidden">
+        <div class="music-section-title"><div><small>HASIL PENCARIAN</small><h2 id="music-search-status">Mencari…</h2></div></div>
+        <div id="music-search-results-list" class="music-track-list"></div>
+      </div>
+      <div class="music-category-row" id="music-categories">
+        <button type="button" class="music-category active" data-music-query="chill music">Santai</button>
+        <button type="button" class="music-category" data-music-query="happy songs">Senang</button>
+        <button type="button" class="music-category" data-music-query="party hits">Pesta</button>
+        <button type="button" class="music-category" data-music-query="travel music">Perjalanan</button>
+        <button type="button" class="music-category" data-music-query="indie pop">Indie</button>
+      </div>
+      <section class="music-section">
+        <div class="music-section-title"><div><small>YOUR MIX</small><h2>Panggilan cepat</h2></div><span>•••</span></div>
+        <div class="music-feature-grid">
+          <button type="button" class="music-feature-card feature-one" data-music-query="Indonesian indie pop"><span class="feature-art">♫</span><strong>Indie Pop</strong><small>Musik pilihan</small></button>
+          <button type="button" class="music-feature-card feature-two" data-music-query="acoustic songs"><span class="feature-art">☼</span><strong>Acoustic</strong><small>Pelan dan santai</small></button>
+          <button type="button" class="music-feature-card feature-three" data-music-query="alternative rock"><span class="feature-art">✳</span><strong>Alternative</strong><small>Gitar dan suara</small></button>
+          <button type="button" class="music-feature-card feature-four" data-music-query="pop hits"><span class="feature-art">◉</span><strong>Pop Hits</strong><small>Yang sering diputar</small></button>
+          <button type="button" class="music-feature-card feature-five" data-music-query="lofi beats"><span class="feature-art">☾</span><strong>Lofi</strong><small>Fokus dan tenang</small></button>
+          <button type="button" class="music-feature-card feature-six" data-music-query="soundtrack music"><span class="feature-art">✦</span><strong>Soundtrack</strong><small>Nuansa sinematik</small></button>
+        </div>
+      </section>
+      <section class="music-section">
+        <div class="music-section-title"><div><small>FROM YOUR DEVICE</small><h2>Koleksi lagu</h2></div><button id="music-import-inline" type="button" class="music-text-button">＋ Tambah</button></div>
+        <div id="music-local-list" class="music-track-list"><div class="music-empty">Belum ada file lagu. Impor audio dari perangkat.</div></div>
+      </section>
+      <section class="music-section music-community">
+        <div class="music-section-title"><div><small>DISCOVER</small><h2>Jelajahi musik</h2></div></div>
+        <p>Temukan lagu melalui pencarian. Hasil online aktif setelah backend InnerTubeX tersambung.</p>
+      </section>
+    </main>
+    <footer id="music-mini-player" class="music-mini-player">
+      <div class="music-mini-track"><div id="music-now-art" class="music-mini-art"><span>♪</span></div><div class="music-mini-copy"><strong id="music-now-title">Belum ada lagu diputar</strong><small id="music-now-artist">Cari musik atau impor audio</small></div></div>
+      <div class="music-mini-controls"><button id="music-previous" type="button" aria-label="Sebelumnya">|‹</button><button id="music-play-toggle" type="button" aria-label="Putar atau jeda">▶</button><button id="music-next" type="button" aria-label="Berikutnya">›|</button></div>
+      <div class="music-progress-track"><span id="music-progress"></span></div>
+    </footer>
+    <audio id="music-audio" preload="metadata"></audio>
+  </section>
 
   <section id="chat-screen" class="chat-screen hidden">
     <header class="chat-topbar">
@@ -290,20 +344,7 @@
     </div>
   </section>
 
-  <script>
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.getRegistrations().then(regs => {
-        for (const reg of regs) {
-          if (reg.active && !reg.active.scriptURL.includes("v=6.1.0")) {
-            reg.unregister();
-          }
-        }
-      });
-      window.addEventListener("load", () => {
-        navigator.serviceWorker.register("/sw.js?v=6.1.0").catch(() => {});
-      });
-    }
-  </script>
-  <script type="module" src="/app.js?v=6.1.0"></script>
+
+  <script type="module" src="/app.js?v=6.2.0"></script>
 </body>
 </html>

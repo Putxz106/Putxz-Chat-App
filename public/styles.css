@@ -290,7 +290,7 @@ img,video{max-width:100%}.hidden{display:none!important}.muted{color:var(--muted
 }
 .message-date-pill{align-self:center;border-radius:99px;background:var(--surface-2);padding:6px 11px;font-size:9px;color:var(--muted);margin:0 0 10px}
 .message-row{display:flex;flex-direction:column;max-width:min(82%,440px);align-self:flex-start;touch-action:pan-y;user-select:none;-webkit-user-select:none}
-.message-row.mine{align-s
+.message-row.mine{align-self:flex-end}
 
 /* Putxz Music: standalone editorial / dark liquid-glass dashboard */
 .bottom-nav{grid-template-columns:repeat(5,minmax(0,1fr))}

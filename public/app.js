@@ -743,7 +743,7 @@ function formatFriendPresenceText(friend) {
 }
 
 /* ============================================================================
-   DAFTAR SUARA KUSTOM (KHUSUS PREVIEW DI PENGATURAN)
+   DAFTAR SUARA KUSTOM
    ============================================================================ */
 function getSoundLibrary(type) {
   const normalized = type === 'videocall' ? 'call' : type;
@@ -869,64 +869,6 @@ function createCleanMicPipeline(rawStream) {
   };
 }
 
-/* ============================================================================
-   PREVIEW SOUND ENGINE (HANYA UNTUK TOMBOL PREVIEW DI PENGATURAN)
-   ============================================================================ */
-function playSynthTone(type = 'chat') {
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    if (type === 'chat') {
-      [587.33, 880].forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now + i * 0.11);
-        gain.gain.setValueAtTime(0.001, now + i * 0.11);
-        gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.11 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.24);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + i * 0.11);
-        osc.stop(now + i * 0.11 + 0.25);
-      });
-    } else {
-      const notes = [523.25, 659.25, 783.99, 1046.5];
-      notes.forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, now + i * 0.14);
-        gain.gain.setValueAtTime(0.001, now + i * 0.14);
-        gain.gain.exponentialRampToValueAtTime(0.22, now + i * 0.14 + 0.03);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.35);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + i * 0.14);
-        osc.stop(now + i * 0.14 + 0.36);
-      });
-    }
-  } catch {}
-}
-
-function playSoundAssetOrTone(type = 'chat', customSoundObj = undefined, loop = false) {
-  const normalized = type === 'videocall' ? 'call' : type;
-  const chosen = customSoundObj !== undefined ? customSoundObj : getActiveCustomSound(normalized);
-  if (chosen?.dataUrl) {
-    try {
-      const audio = new Audio(chosen.dataUrl);
-      audio.loop = loop;
-      audio.volume = 0.92;
-      audio.play().catch(() => playSynthTone(normalized));
-      return audio;
-    } catch {}
-  }
-  playSynthTone(normalized);
-  return null;
-}
-
 function stopCallRingtone() {
   if (ringtoneInterval) clearInterval(ringtoneInterval);
   ringtoneInterval = null;
@@ -1004,6 +946,34 @@ async function sendNativeAndroidNotification({ title, body, channelId, extra = {
   } catch (err) {
     console.debug('Capacitor schedule error:', err);
     return false;
+  }
+}
+
+async function triggerPreviewSystemNotification(type = 'chat', soundLabel = 'Default Sistem HP') {
+  const isCall = type === 'call' || type === 'videocall';
+  const title = isCall ? 'Preview Suara Panggilan' : 'Preview Suara Chat';
+  const body = `Nada: ${soundLabel} (Stream Notifikasi Sistem HP)`;
+  const channelId = isCall ? 'putxz_call_notif' : 'putxz_chat_notif';
+
+  await requestNotificationPermissionIfNeeded();
+  const sentNative = await sendNativeAndroidNotification({ title, body, channelId });
+  if (sentNative) return;
+
+  if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const avatarPng = await buildNotificationAvatarPng(profile);
+      const badgePng = buildNotificationBadgePng();
+      await reg.showNotification(title, {
+        body,
+        icon: avatarPng,
+        badge: badgePng,
+        tag: `putxz-preview-${type}`,
+        renotify: true,
+        silent: false,
+        vibrate: [150, 70, 150]
+      });
+    } catch {}
   }
 }
 
@@ -3393,7 +3363,7 @@ function openSoundPickerModal(type) {
 
   openModal(labelTitle, `
     <div class="modal-form">
-      <p class="modal-help">Di APK Android, nada notifikasi mengikuti pengaturan suara <b>Notifikasi</b> sistem HP (bukan volume Media).</p>
+      <p class="modal-help">Nada notifikasi memakai stream <b>Notifikasi</b> sistem HP (bukan volume Media).</p>
       <div class="owner-account-browser" style="max-height:300px">
         ${items.map(item => {
           const isSelected = activeId === item.id;
@@ -3431,11 +3401,11 @@ function openSoundPickerModal(type) {
   });
 
   $('modal-card').querySelectorAll('[data-choose-sound]').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const sid = btn.dataset.chooseSound;
       saveLocalPrefs({ [`selectedSoundId_${normalized}`]: sid });
       const chosen = sid === 'default' ? null : getSoundLibrary(normalized).find(x => x.id === sid);
-      playSoundAssetOrTone(normalized, chosen, false);
+      await triggerPreviewSystemNotification(normalized, chosen ? chosen.name : 'Default Sistem HP');
       closeModal();
       renderSettings();
       toast(`${labelTitle}: ${chosen ? chosen.name : 'Default Sistem HP'}`, 'success');
@@ -3450,7 +3420,7 @@ async function importCustomSoundFile(type, file, onDone = null) {
     return toast('Ukuran file suara maksimal 4 MB.', 'error');
   }
   const reader = new FileReader();
-  reader.onload = () => {
+  reader.onload = async () => {
     const dataUrl = reader.result;
     const cleanName = (file.name || `suara-${Date.now()}`).replace(/\.[a-z0-9]+$/i, '').slice(0, 36);
     const id = `${normalized}-${Date.now()}`;
@@ -3460,7 +3430,7 @@ async function importCustomSoundFile(type, file, onDone = null) {
       [`soundLibrary_${normalized}`]: nextList,
       [`selectedSoundId_${normalized}`]: id
     });
-    playSoundAssetOrTone(normalized, nextList[0], false);
+    await triggerPreviewSystemNotification(normalized, cleanName);
     renderSettings();
     toast(`Suara "${cleanName}" berhasil diimpor & dipasang.`, 'success');
     if (typeof onDone === 'function') onDone();
@@ -3924,33 +3894,8 @@ function renderSettings() {
   $('open-priv-status')?.addEventListener('click', () => openWaPrivacyCategoryModal('status'));
 
   $('test-system-notif').addEventListener('click', async () => {
-    await requestNotificationPermissionIfNeeded();
-    const muteAll = Boolean(getLocalPrefs().muteAllChatSounds);
-    const sentNative = await sendNativeAndroidNotification({
-      title: profile.display_name,
-      body: 'Tes notifikasi sistem · Suara masuk ke volume Notifikasi HP',
-      channelId: muteAll ? 'putxz_silent_notif' : 'putxz_chat_notif'
-    });
-    if (sentNative) {
-      toast('Notifikasi sistem dikirim.', 'success');
-      return;
-    }
-    if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
-      const reg = await navigator.serviceWorker.ready;
-      const avatarPng = await buildNotificationAvatarPng(profile);
-      const badgePng = buildNotificationBadgePng();
-      await reg.showNotification(profile.display_name, {
-        body: 'Tes notifikasi sistem HP',
-        icon: avatarPng,
-        badge: badgePng,
-        tag: 'putxz-test-notif',
-        renotify: true,
-        silent: muteAll,
-        vibrate: muteAll ? undefined : [150, 70, 150]
-      });
-    } else {
-      toast('Aktifkan izin Notifikasi untuk aplikasi ini di Pengaturan HP.', 'error');
-    }
+    await triggerPreviewSystemNotification('chat', 'Default Sistem HP');
+    toast('Notifikasi sistem dikirim.', 'success');
   });
 
   $('mute-all-chat-sound').addEventListener('change', e => saveLocalPrefs({ muteAllChatSounds: e.target.checked }));

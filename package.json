@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Private messenger powered by Vercel and Supabase",
   "scripts": {
-    "check": "node --check api/config.js && node --check api/create-user.js && node --check api/import-telegram-stickers.js && node --check public/app.js"
+    "check": "node --check api/config.js && node --check api/create-user.js && node --check api/delete-user.js && node --check api/import-telegram-stickers.js && node --check api/music.js && node --check public/app.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2"

@@ -12,3 +12,7 @@
 10. Redeploy. Pilih tipe **Secret** untuk `SUPABASE_SECRET_KEY` dan `TELEGRAM_BOT_TOKEN`; pilih **Config** untuk URL dan Publishable Key. Buka URL `.vercel.app`, login sebagai `putxz`.
 
 Lihat README.md untuk penjelasan lengkap dan batasan fitur.
+
+
+## Musik online
+Dashboard dan pemutar file lokal sudah tersedia. Pencarian/streaming online memerlukan backend Kotlin/JVM terpisah berbasis InnerTubeX; atur `METROLIST_API_URL` di Vercel setelah backend tersebut dibuat dan dijalankan. Lihat bagian Putxz Music di README.

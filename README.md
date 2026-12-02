@@ -191,3 +191,23 @@ Hanya stiker statis PNG/WebP yang diimpor. Animated/video sticker tidak termasuk
 - Jangan menonaktifkan RLS pada tabel pribadi.
 - Gunakan password berbeda dan kuat untuk akun owner.
 - Aktifkan GitHub repository Private, tetapi tetap anggap semua file yang di-commit sebagai data yang mungkin dilihat collaborator.
+
+
+## Putxz Music (baru)
+
+Dashboard musik memakai tampilan mandiri tanpa bottom navigation chat. Pemutar HTML audio tetap hidup saat pengguna pindah kembali ke dashboard chat atau meminimalkan aplikasi; audio berhenti saat WebView/aplikasi benar-benar ditutup. File audio lokal disimpan di IndexedDB, bukan localStorage.
+
+### Menghubungkan InnerTubeX dari Metrolist
+
+InnerTubeX bukan REST API siap panggil dari JavaScript. Repositori resminya adalah library Kotlin Multiplatform dan dokumentasinya menunjukkan pemasangan melalui dependency Gradle/JitPack. Karena itu, pencarian/streaming online membutuhkan layanan Kotlin/JVM terpisah yang memakai InnerTubeX. Vercel Function `/api/music` di project ini menjadi proxy ke layanan tersebut.
+
+Isi `METROLIST_API_URL` di Vercel dengan URL backend Kotlin/JVM milik sendiri. Bridge tersebut perlu menyediakan:
+
+- `GET /search?q=kata-kunci` → JSON `{ "items": [{ "id": "...", "title": "...", "artist": "...", "thumbnail": "https://...", "duration": "..." }] }`
+- `GET /stream?id=ID_LAGU` → JSON `{ "audioUrl": "https://..." }` dengan URL audio yang dapat diputar oleh browser. Bila stream memerlukan header/range khusus, bridge harus mem-proxy audio tersebut dan mengembalikan URL yang dapat diakses browser.
+
+Contoh dependency InnerTubeX dan penggunaan dasar tersedia di https://github.com/MetrolistGroup/innertubex. Project web ini tidak mengklaim bahwa backend Kotlin sudah ikut ter-deploy di Vercel. Sampai bridge disediakan, dashboard tetap bisa memutar file audio yang diimpor dari perangkat.
+
+### Batas notifikasi Android
+
+File suara kustom kini disimpan dengan IndexedDB dan dapat dipratinjau/diputar saat aplikasi sedang aktif. PWA tidak dapat mengganti suara channel notifikasi Android yang telah dibuat oleh OS; agar suara kustom muncul ketika aplikasi tertutup atau berada di latar, APK harus menyediakan plugin Android native yang membuat notification channel dengan URI suara. Balasan teks langsung pada notifikasi juga memerlukan Android RemoteInput native. Web Push/PWA di project ini hanya menyediakan tombol untuk membuka chat dan menandai dibaca.

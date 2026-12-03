@@ -1400,12 +1400,22 @@ function setupBackNavigationGuard() {
   });
 }
 
+let toastTimer = null;
 function toast(message, type = '') {
+  const root = $('toast-root');
+  if (!root) return;
+  // Keep one toast visible; rapid taps (e.g. cycling UI themes) should not
+  // leave a wall of stale notifications covering the settings screen.
+  root.replaceChildren();
   const node = document.createElement('div');
   node.className = `toast ${type}`;
   node.textContent = message;
-  $('toast-root').appendChild(node);
-  setTimeout(() => node.remove(), 3300);
+  root.appendChild(node);
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    if (node.isConnected) node.remove();
+    toastTimer = null;
+  }, 2600);
 }
 function setBusy(button, busy, label = 'Memproses…') {
   if (!button) return;
